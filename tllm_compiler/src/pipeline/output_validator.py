@@ -1,5 +1,5 @@
 from typing import Tuple
-import regex as re
+import re
 import numpy as np
 from utils.compiler import Compiler, USAGE_MODE
 from utils.logger import Logger, LogLevel

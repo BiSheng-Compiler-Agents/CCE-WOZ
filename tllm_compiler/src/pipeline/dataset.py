@@ -166,3 +166,40 @@ class TSVC(Dataset):
     
     def get_precomputed_output_path(self, test_name: str, **kwargs) -> str:
         return self.files[test_name].replace('.c', '_output.txt')
+    
+class Triton(Dataset):
+    def __init__(self):
+        self.files = {
+            'add': f'{DATASET_PATH}/Triton_kernels/01-vector-add/01-vector-add-kernel.py',
+            'fused-softmax': f'{DATASET_PATH}/Triton_kernels/02-fused-softmax/02-fused-softmax-kernel.py',
+            'matrix-multiplication': f'{DATASET_PATH}/Triton_kernels/03-matrix-multiplication/03-matrix-multiplication-kernel.py',
+            'layer-norm-fwd': f'{DATASET_PATH}/Triton_kernels/05-layer-norm/05-layer-norm-kernel.py',
+            'asin': f'{DATASET_PATH}/Triton_kernels/07-extern-functions/07-extern-functions-kernel.py',
+            'conv2d': f'{DATASET_PATH}/Triton_kernels/11-conv2d/11-conv2d-kernel.py',
+        }
+    
+    def save_optimized_file(self, test_name: str, opt_code: str, experiment_name: str, dataset_name: str) -> str:
+        if experiment_name.__contains__('no_llm'):
+            return self.files[test_name] 
+        opt_file_path = '{}/{}/{}/{}/{}.cce'.format(OPT_PATH, dataset_name, experiment_name.split('/')[0], test_name, experiment_name.split('/')[1])
+        os.makedirs(os.path.dirname(opt_file_path), exist_ok=True)
+        with open(opt_file_path, 'w') as file:
+            file.write(opt_code)
+        return opt_file_path
+
+    def get_path(self) -> str:
+        return f'{DATASET_PATH}/Triton_kernels/'
+    
+    def __str__(self):
+        return "Triton_kernels"
+    
+    def get_compilation_requirements(self, **kwargs) -> Dict:
+        requirements = {}
+        requirements['project_dir'] = f'{DATASET_PATH}/Triton_kernels/'
+        requirements['includes'] = ['/usr/include/c++/12', '/usr/include/x86_64-linux-gnu/c++/12']
+        requirements['flags'] = ['-c', '--cce-aicore-only', '-O2', '-std=c++17',
+                                '--cce-aicore-arch=dav-m300', '-mllvm', '-cce-aicore-function-stack-size=16000',
+                                '-mllvm', '-cce-aicore-fp-ceiling=2', '-mllvm', '-cce-aicore-record-overflow=false',
+                                '--cce-auto-sync', '-mllvm', '-api-deps-filter']
+
+        return requirements

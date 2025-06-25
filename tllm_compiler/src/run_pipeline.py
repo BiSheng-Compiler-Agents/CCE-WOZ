@@ -61,9 +61,11 @@ RESULTS_PATH = Path(__file__).parent.parent / 'results'
 results = pd.DataFrame()
 
 
-def run_transformation_pipeline(logger: Logger, config: Dict, dataset: Dataset, optimizer_port: int, verifier_port: int) -> Dict[str, str]:
-    segmentor = get_segmentor()
-    loop_transformer = get_loop_transformer(config, logger, optimizer_port, verifier_port)
+def run_transformation_pipeline(logger: Logger, config: Dict, dataset: Dataset, optimizer_port: int, generator_port:int, verifier_port: int) -> Dict[str, str]:
+    segmentor = None
+    if config['dataset'].lower() != 'triton': 
+        segmentor = get_segmentor()
+    loop_transformer = get_loop_transformer(config, logger, optimizer_port, generator_port, verifier_port)
     optimized_files = {}
     logger.log("############################################################")
     logger.log(f"############### Optimization & Verification ###############", print_to_console=True)
@@ -71,11 +73,17 @@ def run_transformation_pipeline(logger: Logger, config: Dict, dataset: Dataset, 
     data = dataset.get_data(config['data'])
     for i, datapoint in enumerate(data):
         name, code = datapoint
-        loop_transformer.optimizer.reset_history()
+        if loop_transformer.optimizer:
+            loop_transformer.optimizer.reset_history()
+        if loop_transformer.generator:
+            loop_transformer.generator.reset_history()
         try:
             logger.log(f"############### File: {name} ({i+1}/{len(data)}) ###############", print_to_console=True)
             # ---------- Extract kernel code from Polybench file ----------
-            code_segments = segmentor.segment(code, segment_type=SEGMENT_TYPE.LOOP)
+            if segmentor:
+                code_segments = segmentor.segment(code, segment_type=SEGMENT_TYPE.LOOP)
+            else:
+                code_segments = [(code, 0, len(code))]
             logger.log("\n======= Extract code segments from c file =======\n", LogLevel.INFO)
             logger.log(f"# Code segments: {len(code_segments)}\n", LogLevel.INFO)
             results.loc[results['Test File'] == name,'# Segments'] = len(code_segments)
@@ -90,10 +98,15 @@ def run_transformation_pipeline(logger: Logger, config: Dict, dataset: Dataset, 
                 transform_result = loop_transformer.transform(code_segment[0], **context_info)
                 results.loc[results['Test File'] == name,'Transformation Successful'] = transform_result['was transformed']
                 results.loc[results['Test File'] == name,'# Attemps'] = transform_result['# tries']
-                results.loc[results['Test File'] == name,'Overall Verification Successful'] = transform_result['verifier_status']
-                results.loc[results['Test File'] == name,'Syntax Verification Successful'] = transform_result['syntax_verification_status']
-                results.loc[results['Test File'] == name,'CBMC Verification Successful'] = transform_result['cbmc_verification_status']
-                results.loc[results['Test File'] == name,'LLM Verification Successful'] = transform_result['llm_verification_status']
+                results.loc[results['Test File'] == name,'Overall Verification Successful Optimization'] = transform_result['verifier_status_optimization']
+                results.loc[results['Test File'] == name,'Syntax Verification Successful Optimization'] = transform_result['syntax_verification_status_optimization']
+                results.loc[results['Test File'] == name,'CBMC Verification Successful Optimization'] = transform_result['cbmc_verification_status_optimization']
+                results.loc[results['Test File'] == name,'LLM Verification Successful Optimization'] = transform_result['llm_verification_status_optimization']
+                results.loc[results['Test File'] == name,'Overall Verification Successful Generation'] = transform_result['verifier_status_generation']
+                results.loc[results['Test File'] == name,'Syntax Verification Successful Generation'] = transform_result['syntax_verification_status_generation']
+                results.loc[results['Test File'] == name,'CBMC Verification Successful Generation'] = transform_result['cbmc_verification_status_generation']
+                results.loc[results['Test File'] == name,'LLM Verification Successful Generation'] = transform_result['llm_verification_status_generation']
+
                 if transform_result["status"] == False:
                     logger.log("Unable to transform the code segment. Skipping this segment.", LogLevel.WARNING)
                     continue
@@ -121,12 +134,15 @@ def run_transformation_pipeline(logger: Logger, config: Dict, dataset: Dataset, 
 def main():
     seed_everything()
     config_file_name = sys.argv[1]
-    optimizer_port = -1
-    verifier_port = -1
+    optimizer_port = DEFAULT_PORT
+    generator_port = DEFAULT_PORT
+    verifier_port = DEFAULT_PORT
     if len(sys.argv) > 2:
         optimizer_port = sys.argv[2]
         if len(sys.argv) > 3:
             verifier_port = sys.argv[3]
+            if len(sys.argv) > 4:
+                generator_port = sys.argv[4]
 
     with open(str(CONFIGS_PATH) + '/' + config_file_name + '.json', 'r') as file:
         config = json.load(file)
@@ -142,11 +158,16 @@ def main():
     results['# Segments'] = None
     results['Transformation Successful'] = None
     results['# Attemps'] = None
-    results['Overall Verification Successful'] = None
-    results['Syntax Verification Successful'] = None
-    results['Alive Verification Successful'] = None
-    results['CBMC Verification Successful'] = None
-    results['LLM Verification Successful'] = None
+    results['Overall Verification Successful Optimization'] = None
+    results['Syntax Verification Successful Optimization'] = None
+    results['Alive Verification Successful Optimization'] = None
+    results['CBMC Verification Successful Optimization'] = None
+    results['LLM Verification Successful Optimization'] = None
+    results['Overall Verification Successful Generation'] = None
+    results['Syntax Verification Successful Generation'] = None
+    results['Alive Verification Successful Generation'] = None
+    results['CBMC Verification Successful Generation'] = None
+    results['LLM Verification Successful Generation'] = None
     results['Compilation Successful'] = None
     results['Compilation Time'] = None
     results['Optimized File Path'] = None
@@ -154,7 +175,7 @@ def main():
     logger.log(f'Dataset path: {dataset.get_path()}', print_to_console=True)
     # Run in a try catch block, so partial results will be saved in case of an error during the pipeline run
     try:
-        optimized_files = run_transformation_pipeline(logger, config, dataset, optimizer_port, verifier_port)
+        optimized_files = run_transformation_pipeline(logger, config, dataset, optimizer_port, generator_port, verifier_port)
     finally:
         result_filepath = f'{str(RESULTS_PATH)}/{config_file_name}.csv'
         os.makedirs(os.path.dirname(result_filepath), exist_ok=True)

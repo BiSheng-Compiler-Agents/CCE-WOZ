@@ -7,11 +7,12 @@ from pipeline.binary_executor import BinaryExecutor
 from pipeline.output_validator import PolyBenchCValidator, TSVCValidator
 from pipeline.loop_transformer import LoopTransformer
 from pipeline.code_segmentor import CodeSegmentor
-from pipeline.dataset import PolyBenchC, Dataset, TSVC
+from pipeline.dataset import PolyBenchC, Dataset, TSVC, Triton
 from utils.logger import Logger
 from utils.compiler import Compiler
 from utils.default_parameters import *
 from optimizer.llm_optimizer import LLMOptimizer, OptimizerStrategy
+from generator.llm_generator import LLMGenerator, GeneratorStrategy
 from optimizer.debugger_optimizer import DebuggerOptimizer
 from verify.verifier_chain import VerifierChain
 from verify.llm_verifier import LLMVerifier
@@ -40,6 +41,8 @@ def create_llm_client(config: Dict, component: str, logger: Logger, port: int=DE
 
     if component == 'optimizer':
         model_name = config['optimizer']['model']
+    elif component == 'generator':
+        model_name = config['generator']['model']
     elif component == 'verifier_chain':
         model_name = config['verifier_chain']['llm_verifier']['model']
     else:
@@ -58,6 +61,8 @@ def get_data(config: Dict) -> Dataset:
         return PolyBenchC()
     elif config['dataset'].lower() == 'tsvc':
         return TSVC()
+    elif config['dataset'].lower() == 'triton':
+        return Triton()
     raise 'Dataset not found!'
 
 
@@ -65,24 +70,31 @@ def get_segmentor() -> CodeSegmentor:
     return CodeSegmentor()
 
 
-def get_loop_transformer(config: Dict, logger: Logger, optimizer_port: int=DEFAULT_PORT, verifier_port: int=DEFAULT_PORT) -> LoopTransformer:
-    # -------------- Optimizer components --------------
-    optimizer_llm_client = create_llm_client(config, 'optimizer', logger, optimizer_port)
+def get_loop_transformer(config: Dict, logger: Logger, optimizer_port: int=DEFAULT_PORT, generator_port: int=DEFAULT_PORT, verifier_port: int=DEFAULT_PORT) -> LoopTransformer:
 
-    if config['optimizer']['strategy'] == 'debugger':
-        optimizer = DebuggerOptimizer(logger, optimizer_llm_client)
-    else:
-        optimizer_strategy = OptimizerStrategy[config['optimizer']['strategy'].upper()]
-        optimizer = LLMOptimizer(logger, optimizer_strategy, optimizer_llm_client)
+    # -------------- Optimizer components --------------
+    optimizer = None
+    if config['optimizer']:
+        optimizer_llm_client = create_llm_client(config, 'optimizer', logger, optimizer_port)
+        if config['optimizer']['strategy'] == 'debugger':
+            optimizer = DebuggerOptimizer(logger, optimizer_llm_client)
+        else:
+            optimizer_strategy = OptimizerStrategy[config['optimizer']['strategy'].upper()]
+            optimizer = LLMOptimizer(logger, optimizer_strategy, optimizer_llm_client)
+    # -------------- Generator components --------------
+    generator = None
+    if config['generator']:
+        generator_llm_client = create_llm_client(config, 'generator', logger, generator_port)
+        generator_strategy = GeneratorStrategy[config['generator']['strategy'].upper()]
+        generator = LLMGenerator(logger, generator_strategy, generator_llm_client)
 
     # -------------- VerifierChain components --------------
-    add_syntax_verifier = True  # Always add SyntaxVerifier unless specified otherwise in the config
-    if 'syntax_verifier' in config['verifier_chain']:
-        add_syntax_verifier = config['verifier_chain']['syntax_verifier']['enabled']
-
     syntax_verifier = None
-    if add_syntax_verifier:
-        syntax_verifier = SyntaxVerifier(get_compiler(logger), logger)
+    try:
+        if config['verifier_chain']['syntax_verifier']['enabled']:
+            syntax_verifier = SyntaxVerifier(get_compiler(logger, config['compiler']), logger)
+    except KeyError:
+        raise Exception("You must specify a syntax specifier in the config file!")
 
     alive2_verifier = None
     if 'alive2_verifier' in config['verifier_chain'] and config['verifier_chain']['alive2_verifier']['enabled']:
@@ -102,7 +114,7 @@ def get_loop_transformer(config: Dict, logger: Logger, optimizer_port: int=DEFAU
 
     # -------------- TransformDetector and the full LoopTransformer --------------
     transform_detector = TransformDetector(logger)
-    loop_transformer = LoopTransformer(logger, optimizer, transform_detector, verifier_chain, config['num attempts'])
+    loop_transformer = LoopTransformer(logger, optimizer, generator, transform_detector, verifier_chain, config['num attempts'])
     return loop_transformer
 
 
@@ -110,8 +122,8 @@ def get_syntax_verifier(compiler: Compiler, logger: Logger) -> SyntaxVerifier:
     return SyntaxVerifier(compiler, logger)
 
 
-def get_compiler(logger: Logger) -> Compiler:
-    return Compiler(logger, 'clang')
+def get_compiler(logger: Logger, compiler: str) -> Compiler:
+    return Compiler(logger, compiler)
 
 
 def get_binary_executor(dataset_name: str) -> BinaryExecutor:

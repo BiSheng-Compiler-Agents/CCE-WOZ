@@ -14,7 +14,12 @@ class SyntaxVerifier:
         # Replace the original segment (kernel) with the transformed segment,
         # and write it to a temporary file to do invoke compiler with syntax check flags
         replaced_code = original_full_code[:segment_start] + transformed_code + original_full_code[segment_end:]
-        syntax_check_file = os.path.join(file_dir, f'syntax_check_{int(time.time())}_{os.getpid()}.c')
+        if self.compiler.compile_command == 'ccec':
+            syntax_check_file = os.path.join(file_dir, f'syntax_check_{int(time.time())}_{os.getpid()}.cce')
+        elif self.compiler.compile_command in ['gcc', 'clang']:
+            syntax_check_file = os.path.join(file_dir, f'syntax_check_{int(time.time())}_{os.getpid()}.c')
+        else:
+            raise NotImplementedError
         with open(syntax_check_file, 'w') as file:
             file.write(replaced_code)
         self.logger.log(f'SyntaxVerifier. Invoking the syntax check compilation. syntax_check_file: {syntax_check_file}', LogLevel.INFO)

@@ -23,7 +23,7 @@ class Compiler:
         self.compile_command = compile_command
         self.compiler_path = shutil.which(compile_command)
 
-        if compile_command not in ['gcc', 'clang']:
+        if compile_command not in ['gcc', 'clang', 'ccec']:
             raise Exception(f"Unsupported compile command: {compile_command}")
         if self.compiler_path is None:
             raise Exception(f"Cannot find path to compile command: {compile_command}")
@@ -41,7 +41,8 @@ class Compiler:
         macros = kwargs.get('macros', None)
         flags = kwargs.get('flags', None)
         linker_flags = kwargs.get('linker_flags', None)
-        output_file = kwargs.get('output_file', os.path.basename(source_files[0]).replace('.c', ''))
+        file_format = os.path.basename(source_files[0]).split('.')[-1]
+        output_file = kwargs.get('output_file', os.path.basename(source_files[0]).replace(f'.{file_format}', ''))
 
         if includes is not None:
             for inc in includes:

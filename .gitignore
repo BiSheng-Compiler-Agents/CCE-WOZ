@@ -9,3 +9,8 @@ tllm_compiler/src/*.sh
 tllm_compiler/configs/*
 !tllm_compiler/configs/Samples/*
 !tllm_compiler/configs/all_no_llm.json
+**/.venv/
+**/.vscode/
+**/logs/
+**/datasets/
+**/outputs/
