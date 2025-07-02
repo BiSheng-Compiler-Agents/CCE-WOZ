@@ -1,0 +1,33 @@
+{
+    "experiment_name": "no_llm",
+    "dataset": "PolyBenchC",
+    "data": "all",
+    "optimizer": {
+        "strategy": "none",
+        "model": "codellama:7b-instruct-q8_0"
+    },
+    "verifier_chain": {
+        "syntax_verifier": {
+            "enabled": false
+        },
+        "alive2_verifier": {
+            "enabled": false
+        },
+        "cbmc_verifier": {
+            "enabled": false
+        },
+        "llm_verifier": {
+            "enabled": false,
+            "model": "codellama:7b-instruct-q8_0",
+            "model_port": 11435,
+            "strategy_configs": {
+                "strategy_name": "single_prompt",
+                "prompt_file": "prompts/verifier/single_prompts.yaml",
+                "prompt_key": "prompt_4"
+            }
+        }
+    },
+    "num attempts": 5,
+    "tester": true,
+    "output_comparison": true
+}

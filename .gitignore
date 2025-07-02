@@ -1,0 +1,11 @@
+**/.idea/
+**/__pycache__/
+tllm_compiler/datasets/
+tllm_compiler/logs/
+tllm_compiler/saved logs/
+tllm_compiler/results/
+tllm_compiler/optimized_codes/
+tllm_compiler/src/*.sh
+tllm_compiler/configs/*
+!tllm_compiler/configs/Samples/*
+!tllm_compiler/configs/all_no_llm.json

@@ -1,0 +1,148 @@
+# prompt_1: This is the original basic prompt used in the LLMVerifier initial version
+prompt_1: |
+  Given below are two C code snippets: original code version and transformed code version (which is an optimized version of the original).
+  Compare the two code versions and evaluate whether they are functionally equivalent (that is, they should return the same output given the same input).
+  
+  Original code:
+  {ORIGINAL_CODE}
+  
+  Transformed code:
+  {TRANSFORMED_CODE}
+  
+  Output format instructions: 
+  If the two code versions are functionally equivalent, write 'FUNCTIONALLY_EQUIVALENT'. If they are functionally not equivalent, write 'FUNCTIONALLY_NOT_EQUIVALENT'.
+  Then, provide a brief explanation and analysis of why you came to that conclusion.
+
+
+# prompt_2: This is an improved version of prompt_1: Give instructions to fo specific types of analysis follow steps
+prompt_2: |
+  Given below are two C code versions that should compute the same result (the transformed code is an attempt to optimize the original code).
+  The goal is to assess whether the two code segments are functionally equivalent.
+
+  Original:
+  {ORIGINAL_CODE}
+  
+  Transformed:
+  {TRANSFORMED_CODE}
+
+  Steps to verify functional equivalence:
+  1. Identify key operations and their order in both versions
+  2. Check for preserved data dependencies
+  3. Analyze boundary conditions and loop invariants
+  4. Compare mathematical equivalence of computations
+
+  Provide your analysis following this format:
+  - Functional equivalence: [EQUIVALENT/NOT_EQUIVALENT]
+  - Key similarities and differences detected: [list specific differences]
+  - Reasoning: [mathematical/logical explanation]
+
+
+# prompt_3: This is similar to prompt_2, but with a note that optimized code may be incorrect
+# (to allow for that possibility, as previous prompts produced 'EQUIVALENT' for all incorrect optimizations)
+prompt_3: |
+  Given below are two versions of a C function that should compute the same result. 
+  Note that the second version was an attempt to optimize the original code, and the optimization may have broken the 
+  logic or the behavior of the original function (incorrect optimization). On the other hand, it may be a correctly optimized version as well.
+  Your goal is to determine whether the optimized version of the code is functionally equivalent to the original version 
+
+  Original function:
+  {ORIGINAL_CODE}
+  
+  Optimized version:
+  {TRANSFORMED_CODE}
+
+  Steps to verify functional equivalence:
+  1. Analyze the code paths/ flow and identify key operations and their order in both versions
+  2. Check for data dependencies and whether they are correctly preserved in the optimized version
+  3. Analyze boundary conditions and loop invariants
+  4. Compare mathematical equivalence of computations
+
+  Provide your output following this format:
+  - Your analysis of the the two code versions
+  - List of key similarities and differences detected
+  - *MUST produce this output*: Functional equivalence: [Only use the phrases: EQUIVALENT/ NOT_EQUIVALENT]
+
+
+# prompt_4: This is an improved version of prompt_3: Ask to separately analyze each code and then use that analysis
+# Ask also to output a confidence level
+prompt_4: |
+  Given below are two versions of a C function that should compute the same result. 
+  Note that the second version was an attempt to optimize the original code, and the optimization may have broken the. 
+  logic or the behavior of the original function (incorrect optimization). On the other hand, it may be a correctly optimized version as well.
+  Your goal is to determine whether the optimized version of the code is functionally equivalent to the original version. 
+
+  Original function:
+  {ORIGINAL_CODE}
+  
+  Optimized version:
+  {TRANSFORMED_CODE}
+
+  Think step by step. Perform the following steps to verify functional equivalence:
+  
+  1. Analyze the code paths/ flow and identify key operations and their order in the two code versions.
+  3. Compare the two analysis to and look for differences, considering the following aspects and other aspects.
+    - Data dependencies and whether they are correctly preserved in the optimized version
+    - Mathematical equivalence of computations
+
+  Output format instructions:
+  - First, give your analysis of the the two code versions
+  - List of key similarities and differences detected
+  - Your verdict on functional equivalence: *MUST produce this output*: : [Only use the phrases: EQUIVALENT/ NOT_EQUIVALENT]
+  - Confidence level on your verdict: [HIGH/MEDIUM/LOW]
+
+
+# prompt_5: This prompt asks to do an example input walkthrough to identify the differences
+prompt_5: |
+  Given below are two versions of a C function that should compute the same result. 
+  Note that the second version was an attempt to optimize the original code, and the optimization may have broken the. 
+  logic or the behavior of the original function (incorrect optimization). On the other hand, it may be a correctly optimized version as well.
+  Your goal is to determine whether the optimized version of the code is functionally equivalent to the original version. 
+
+  Original function:
+  {ORIGINAL_CODE}
+  
+  Optimized version:
+  {TRANSFORMED_CODE}
+
+  Think step by step. Perform the following steps to verify functional equivalence:
+  
+  1. Analyze the code paths/ flow and identify key operations and their order in the two code versions.
+  2. Identify and walkthrough both code versions with an example input to identify the differences in behavior.
+
+  Output format instructions:
+  - First, give your analysis of the the two code versions
+  - Provide the code walkthrough on the two code versions with the example input
+  - Your verdict on functional equivalence: *MUST produce this output*: : [Only use the phrases: EQUIVALENT/ NOT_EQUIVALENT]
+  - Confidence level on your verdict: [HIGH/MEDIUM/LOW]
+  
+
+# prompt_6: "Find counter example" This prompt asks to do an example input walkthrough to identify the differences
+prompt_6: |
+  Given below are two versions of a C function that should compute the same result. 
+  Note that the second version was an attempt to optimize the original code, and the optimization may have broken the 
+  logic or the behavior of the original function (incorrect optimization). On the other hand, it may be a correctly optimized version as well.
+  
+  Original function:
+  {ORIGINAL_CODE}
+  
+  Optimized version:
+  {TRANSFORMED_CODE}
+  
+  Steps:
+  In order to establish the functional equivalence of the two code versions, you must attempt to find a potential counter example input that demonstrates a difference in behavior between the two versions.
+  Walk through both code versions with the example input to identify the differences in behavior.
+  
+  For this, use sensible and small inputs as follows.
+  For arrays, consider small sizes such as 5. Initialize arrays sensibly, eg: A[i] = i + 1, A[i][j] = i + j + 1
+  For loops or step sizes, consider small no. of iterations such as 5 for outer loops, and 2 for inner loops.
+  For constants, use a number such as 0.5 (avoid 0 or 1)
+  
+  Making the verdict:
+  If you are able to find such a counter example input (the two code versions produce different outputs), then the two code versions are not functionally equivalent.
+  If you are unable to find a counter example input (both code versions produce the same outputs), then the two code versions are functionally equivalent.
+  
+  Output format instructions:
+  - Provide the code walkthrough on the two code versions with the example input you identified as a potential counter example
+  - Determine whether the input is indeed a counter example (different outputs) or not (same outputs)
+  - Your verdict on functional equivalence: *MUST produce this output*: : [Only use the phrases: EQUIVALENT/ NOT_EQUIVALENT]
+  - Confidence level on your verdict: [HIGH/MEDIUM/LOW]

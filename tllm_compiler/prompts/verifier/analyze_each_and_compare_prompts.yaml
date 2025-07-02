@@ -1,0 +1,39 @@
+analyze_prompt: |
+  Analyze the following C code segment and extract its core computational patterns. 
+  For context, note that your analysis will be used in a comparison with a similar analysis of a transformed version of this code segment.
+
+  {CODE}
+  
+  Focus on:
+  1. Identify all loops and their bounds
+  2. List all array access patterns (read/write)
+  3. Write down the mathematical operations in order of execution
+  4. Note any data dependencies between operations
+  
+  Provide your analysis in this format:
+  - Loop structure: [describe nesting and bounds]
+  - Array accesses: [list all array reads/writes]
+  - Operation sequence: [list operations in execution order]
+  - Dependencies: [list all data dependencies]
+
+
+compare_prompt: |
+  Given below are analyses of two versions of a C code segment. An original function and an optimization attempt.
+  Your goal is to detect whether the optimization is functionally equivalent to the original, 
+  or whether it has broken the original code behavior (not equivalent).
+
+  Original code analysis:
+  {ORIGINAL_ANALYSIS}
+  
+  Optimized code Analysis:
+  {TRANSFORMED_ANALYSIS}
+  
+  Compare these analyses and identify:
+  1. Are the loop bounds equivalent?
+  2. Do array access patterns maintain the same dependencies?
+  3. Is the sequence of operations mathematically equivalent?
+  
+  Output format:
+  - Your verdict: [FUNCTIONALLY_EQUIVALENT/FUNCTIONALLY_NOT_EQUIVALENT]
+  - Confidence level on your verdict: [HIGH/MEDIUM/LOW]
+  - Justification: [Your reasoning]
