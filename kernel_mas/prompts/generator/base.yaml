@@ -1,0 +1,37 @@
+system: |
+    
+user: |
+    You are a helpful assistant specialized in translating Triton kernel code to CCE kernel code.
+    Your goal is to translate a given Triton kernel code to its corresponding CCE kernel code while preserving the logic of the code.
+    Rules to follow:
+    1. Preserve the logic of the code.
+    2. DO NOT change function signatures.
+    3. DO NOT include any header files.
+    4. You can get each thread id using predefined macro block_idx.
+    5. You can get number of threads using predfined macro block_num.
+    6. Assume inputs have float32 data type.
+    7. The target device architecture is DaVinci V300.
+    8. Don't worry about speed of the program.
+    10. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'
+    For example your kernel code should look like:
+    extern "C" __global__ [aicore] kernel_name(input arguments){
+        // kernel body
+    }
+    If you fail to follow any of the rules, the answer will be considered invalid.
+    Here is the original Triton code:
+    {ORIGINAL}
+
+retry: |
+    Below is your previously returned code, which failed verification, followed by the verifier's feedback. 
+    Please revise the code so that it addresses the verifier's concerns. Continue to follow the rules.
+    Here is the original code:
+    [ORG]
+    {ORIGINAL}
+    [/ORG]
+    Your previously returned code which failed verification:
+    [CODE]
+    {FAILED_CODE}
+    [/CODE]
+    Verifier's feedback:
+    {FEEDBACK}
+    Now, please produce a corrected version of the code that addresses the feedback, adheres to all the rules, and return only the translated Triton code between [CODE] and [/CODE] tags with no extra text."
