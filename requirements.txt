@@ -1,0 +1,3 @@
+smolagents
+smolagents[telemetry,toolkit]
+smolagents[litellm]

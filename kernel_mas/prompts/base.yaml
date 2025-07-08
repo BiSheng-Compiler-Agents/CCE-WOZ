@@ -12,7 +12,8 @@ user: |
     6. Assume inputs have float32 data type.
     7. The target device architecture is DaVinci V300.
     8. Don't worry about speed of the program.
-    10. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'
+    10. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
+    11. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
     For example your kernel code should look like:
     extern "C" __global__ [aicore] kernel_name(input arguments){
         // kernel body
@@ -20,18 +21,3 @@ user: |
     If you fail to follow any of the rules, the answer will be considered invalid.
     Here is the original Triton code:
     {ORIGINAL}
-
-retry: |
-    Below is your previously returned code, which failed verification, followed by the verifier's feedback. 
-    Please revise the code so that it addresses the verifier's concerns. Continue to follow the rules.
-    Here is the original code:
-    [ORG]
-    {ORIGINAL}
-    [/ORG]
-    Your previously returned code which failed verification:
-    [CODE]
-    {FAILED_CODE}
-    [/CODE]
-    Verifier's feedback:
-    {FEEDBACK}
-    Now, please produce a corrected version of the code that addresses the feedback, adheres to all the rules, and return only the translated Triton code between [CODE] and [/CODE] tags with no extra text."

@@ -1,0 +1,22 @@
+{
+  "experiment": "test",
+  "compiler": {
+    "includes": ["/usr/include/c++/12", "/usr/include/x86_64-linux-gnu/c++/12"],
+    "flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+              "--cce-aicore-arch=dav-m300",
+              "-mllvm", "-cce-aicore-function-stack-size=16000",
+              "-mllvm", "-cce-aicore-fp-ceiling=2",
+              "-mllvm", "-cce-aicore-record-overflow=false",
+              "--cce-auto-sync",
+              "-mllvm", "-api-deps-filter"]  
+  },
+  "generator_agent": {
+    "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+    "api_base": "http://localhost:11435",
+    "num_ctx": 30000,
+    "temperature": 0.6,
+    "top_p": 0.95
+  },
+  "generator_agent_prompt": "base"
+
+}
