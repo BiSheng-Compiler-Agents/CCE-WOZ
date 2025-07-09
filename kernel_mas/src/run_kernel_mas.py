@@ -5,31 +5,32 @@ from pathlib import Path
 from smolagents import CodeAgent, LiteLLMModel, ToolCallingAgent, ActionStep
 from phoenix.otel import register
 from openinference.instrumentation.smolagents import SmolagentsInstrumentor
-from kernel_mas.src.utils import set_logger
+from kernel_mas.src.utils import set_logger, check_env
 from kernel_mas.src.tools import SyntaxVerifier
-from kernel_mas.src.checkers import is_compilable, is_correct
+from kernel_mas.src.checkers import is_compiled_correct
 import yaml
 from functools import partial, wraps
 import os
 from argparse import ArgumentParser
 import json
+from kernel_mas import DATASET_PATH, CONFIG_PATH, PROMPT_PATH
+import logging
 
-CONFIG_PATH = Path(__file__).parent.parent / 'configs'
-PROMPT_PATH = Path(__file__).parent.parent / 'prompts'
-DATASET_PATH = Path(__file__).parent.parent / 'datasets'
+logger = logging.getLogger(__name__)
 
 def main(args):
-    # Read config fle 
+    # Read config file 
     with open(os.path.join(CONFIG_PATH, f'{args.config}.json'), 'r') as f:
         config = json.load(f)
-    
+
     # Configure root logger 
     set_logger(config['experiment'])
 
+    # Configure enironment variables
+    check_env()
+
     # Setup syntax verifier
-    compiler_flags = config["compiler"]
-    syntax_verifier = SyntaxVerifier()
-    syntax_verifier.set_compiler_flags(compiler_flags)
+    syntax_verifier = SyntaxVerifier(config["cce_compiler"])
 
     # Register telemetry
     register()
@@ -39,10 +40,12 @@ def main(args):
     model = LiteLLMModel(**config["generator_agent"])    
 
     # Create wrapped function of original is_compilable function with the provided compiler flags 
-    is_compilable_partial = partial(is_compilable, flags=compiler_flags)
-    @wraps(is_compilable)
+    is_compiled_correct_partial = partial(is_compiled_correct, cce_flags=config["cce_compiler"],
+                                        gpp_flags=config["gpp_compiler"], kernel_path=args.kernel,
+                                        check_correctness=config["check_correctness"])
+    @wraps(is_compiled_correct)
     def wrapped(final_answer: str, agent_memory=None):
-        return is_compilable_partial(final_answer, agent_memory)
+        return is_compiled_correct_partial(final_answer, agent_memory)
     
     # Initialize prompt to the generator agent
     with open(os.path.join(PROMPT_PATH, f'{config["generator_agent_prompt"]}.yaml'), 'r') as f:
