@@ -1,0 +1,67 @@
+void softmax_kernel(float16 *output_ptr, float16 *input_ptr, int32 input_row_stride, int32 output_row_stride, int32 n_rows, int32 n_cols, int32 BLOCK_SIZE, int32 num_stages) {
+    // Get the current block index
+    int32 row_start = get_block_idx() * num_stages;
+    int32 row_step = get_num_blocks() * num_stages;
+    for (int32 row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        // Calculate the start pointer for the current row
+        float16 *row_start_ptr = input_ptr + row_idx * input_row_stride;
+        // Create column offsets
+        int32 col_offsets[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            col_offsets[i] = i;
+        }
+        // Calculate input pointers for the current row
+        float16 *input_ptrs[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            input_ptrs[i] = row_start_ptr + col_offsets[i];
+        }
+        // Load the row into UB (Unified Buffer), using a mask since BLOCK_SIZE may be > than n_cols
+        float16 row[128];
+        bool mask[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            mask[i] = col_offsets[i] < n_cols;
+            if (mask[i]) {
+                row[i] = *input_ptrs[i];
+            } else {
+                row[i] = -INFINITY;
+            }
+        }
+        // Subtract maximum for numerical stability
+        float16 row_max = -INFINITY;
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            if (row[i] > row_max) {
+                row_max = row[i];
+            }
+        }
+        float16 row_minus_max[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            row_minus_max[i] = row[i] - row_max;
+        }
+        // Exponentiate the row_minus_max values
+        float16 numerator[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            numerator[i] = exp(row_minus_max[i]);
+        }
+        // Sum the numerators to get the denominator
+        float16 denominator = 0.0;
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            denominator += numerator[i];
+        }
+        // Calculate the softmax output
+        float16 softmax_output[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            softmax_output[i] = numerator[i] / denominator;
+        }
+        // Write back output to GM (Global Memory)
+        float16 *output_row_start_ptr = output_ptr + row_idx * output_row_stride;
+        float16 *output_ptrs[128];
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            output_ptrs[i] = output_row_start_ptr + col_offsets[i];
+        }
+        for (int32 i = 0; i < BLOCK_SIZE; i++) {
+            if (mask[i]) {
+                *output_ptrs[i] = softmax_output[i];
+            }
+        }
+    }
+}
