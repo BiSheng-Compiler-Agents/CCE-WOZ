@@ -3,17 +3,30 @@ import os
 from pathlib import Path
 from kernel_mas import LOG_PATH
 
-def set_logger(experiment_name: str):
+def set_logger(experiment_name: str, level=logging.INFO) -> None:
     """
-    Configures the logger to print out the log into a log file
-
+    Configures the root logger to print out the log into a log file
     """
     os.makedirs(LOG_PATH, exist_ok=True)
     file_name = os.path.join(LOG_PATH, f'{experiment_name}.txt')
     logging.basicConfig(
-        level=logging.INFO,  
+        level=level,  
         format='%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s',  
         handlers=[
             logging.FileHandler(file_name, mode='w'),  # mode w for overwriting the log file
         ]
     )
+
+def get_logger(name: str, level=logging.INFO, enable_console: bool = True):
+    """
+    Enable console logging 
+    """
+    logger = logging.getLogger(name)
+    if enable_console:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setLevel(level)
+        stream_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+        stream_handler.setFormatter(stream_formatter)
+        logger.addHandler(stream_handler)
+
+    return logger

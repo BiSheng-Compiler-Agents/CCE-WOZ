@@ -10,10 +10,11 @@ from typing import *
 import logging
 import textwrap
 import shutil
+from kernel_mas.src.utils import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__, enable_console=True)
 
-class SyntaxVerifier(Tool):
+class CCECVerifier(Tool):
     name = "syntax_verifier_tool"
     description = """
     This is a tool that uses CCE compiler to check for any compilation errors.
@@ -27,44 +28,48 @@ class SyntaxVerifier(Tool):
     output_type = "string"
     def __init__(self, compiler_options: Dict, **kwargs):
         super().__init__(**kwargs)
+        logger.info("Initializing CCEC syntax verifier tool...")
+
         self.compiler_path = shutil.which('ccec')
         if self.compiler_path is None:
-            raise Exception(f"Cannot find the path to ccec!")
-        if compiler_options is None:
-            message = textwrap.dedent(
-                "Compiler flags have not been set! " \
-                "Initialize the CCE compiler options in the json config file."
-                ).strip()
-            logger.error(message)
-            raise Exception(message)
+            raise Exception(f"Cannot find ccec! Please build it and add it to the PATH.")
+        
         self.compiler_options = compiler_options
+        logger.info("Initializing CCEC syntax verifier tool successfully completed.")
 
     def forward(self, code: str) -> str:
+        logger.info(f'Invoking the CCEC syntax verifier tool...')
+
         # Write code into a cce file in a temporary directory
         temp_path = os.path.join(Path(__file__).parent.parent.parent, 'temp')
         os.makedirs(temp_path, exist_ok=True)
         cce_file = os.path.join(temp_path, f'syntax_check_{int(time.time())}_{os.getpid()}.cce')
         with open(cce_file, 'w') as file:
             file.write(code)
-        # compile the file
-        compile_result = SyntaxVerifier.compile(cce_file, **self.compiler_options)
+
+        # Compile the file
+        compile_result = CCECVerifier.compile(cce_file, **(self.compiler_options or {}))
 
         # Clean up
         shutil.rmtree(temp_path)
 
-        if compile_result['compiler_stderr'] == '':
+        logger.info(f'Invoking the CCEC syntax verifier tool successfully completed.')
+
+        if compile_result['status']:
             message = 'Congratulations! Your code is compiled without any errors.'
             logger.info(message)
             return message
         
         logger.error(compile_result['compiler_stderr'])
+
         return compile_result['compiler_stderr']
                 
     @staticmethod
     def compile(cce_file: str, **kwargs) -> Dict:
-        logger.info(f'Invoking the CCE compiler. syntax_check_file: {cce_file}')
+        logger.info(f'Compiling file: {cce_file}...')
+
         # --------- Prepare the compiler command ---------
-        command = ['ccec']   # Base compiler command (ccec)
+        command = ['ccec'] 
         flags = kwargs.get('compiler_flags', None)
         macros = kwargs.get('macros', None) 
         includes = kwargs.get('includes', None)
@@ -99,5 +104,7 @@ class SyntaxVerifier(Tool):
             'compiler_stdout': compiler_stdout,
             'compiler_stderr': compiler_stderr
         }
+
+        logger.info(f'Compiling file: {cce_file} successfully completed.')
 
         return compile_result

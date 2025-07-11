@@ -1,11 +1,21 @@
+import sys 
+sys.path.insert(0, '.')
+
 from dotenv import find_dotenv, load_dotenv
 import os
 import subprocess
 import logging
+from typing import *
+from kernel_mas.src.utils import get_logger
+import json
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__, enable_console=True)
 
 def check_env() -> None:
+    """
+    Check environment variables are provided
+    
+    """
     logger.info("Checking environment variables...")
     env_file = find_dotenv()
     if not load_dotenv(env_file):
@@ -42,5 +52,35 @@ def check_env() -> None:
         f.writelines(existing_lines)
 
     logger.info("Checking environment variables successfully completed!")
-    logger.info(f"Conent of .env file:")
+    logger.info("Conent of .env file:")
     logger.info(''.join(existing_lines))
+
+
+def check_config(config: Dict) -> None:
+    """
+    Check necessary config options are provided. If not set to default value with warnings.
+
+    """
+    logger.info("Checking config items...")
+    if "cce_compiler" not in config.keys():
+        logger.warning("cce_compiler item was not found in the config file!" \
+        " Setting it to None.")
+        config["cce_compiler"] = None
+    if "gpp_compiler" not in config.keys():
+        logger.warning("gpp_compiler item was not found in the config file!" \
+        " Setting it to None.")
+        config["gpp_compiler"] = None
+    if "generator_agent" not in config.keys():
+        raise Exception("generator_agent item was not found in the config file!" \
+        " You must at least specify the model_id and api_base in the generator_agent dict.")
+    if "generator_agent_prompt" not in config.keys():
+        logger.warning("generator_agent_prompt item was not found in the config file!" \
+        " Base prompt will be used.")
+        config["generator_agent_prompt"] = 'base'
+    if "check_correctness" not in config.keys():
+        logger.warning("check_correctness item was not found in the config file!" \
+        " Setting it to True.")
+        config["check_correctness"] = True
+    logger.info("Checking config items successfully completed!")
+    logger.info("Conent of config file:")
+    logger.info(json.dumps(config, indent=4))

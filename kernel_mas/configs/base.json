@@ -1,5 +1,4 @@
 {
-  "experiment": "test",
   "cce_compiler": {
     "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
                       "--cce-aicore-arch=dav-m300",

@@ -2,35 +2,43 @@ import sys
 sys.path.insert(0, '.')
 
 import textwrap
-from kernel_mas.src.tools import SyntaxVerifier
+from kernel_mas.src.tools import CCECVerifier
 import logging
 import paramiko
 import os
-from kernel_mas.src.utils import check_env, sftp_file_transfer, find_host_code
+from kernel_mas.src.utils import check_env, sftp_file_transfer, find_host_code, get_logger
 from pathlib import Path
 from kernel_mas import OUTPUT_PATH, DATASET_PATH
 import shutil
 from typing import *
 import re
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__, enable_console=True)
 
 def is_compilable(cce_file: str, cce_flags: Dict) -> bool:
-    compile_result = SyntaxVerifier.compile(cce_file, **cce_flags)
+    logger.info("Checking compilation of final answer...")
+    compile_result = CCECVerifier.compile(cce_file, **(cce_flags or {}))
     if not compile_result['status']:
         # raise compiler error instead of returning False for additional info
         logger.error(compile_result['compiler_stderr'])
         raise Exception(compile_result['compiler_stderr']) # logging does not send error to the LLM. Must raise an error
     
+    logger.info("Checking compilation of final answer successfully completed.")
+    
     return True
 
 def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
+    logger.info("Checking correctness of final answer...")
+
     # Set up ssh client to the Davinci board
+    logger.info("Connecting to the Davinci board...")
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     ssh.connect(os.environ['SSH_HOSTIP'], username=os.environ['SSH_USERNAME'], password=os.environ['SSH_PASSWORD'])
+    logger.info("Connecting to the Davinci board successfully completed.")
 
     # Set up sftp client for transfering files to Davinci board
+    logger.info(f"Transfering files at {output_dir} to the Davinci board...")
     sftp = ssh.open_sftp()
     try:
         sftp.chdir(os.path.join('Kernel_MAS'))
@@ -39,6 +47,7 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
         sftp.chdir(os.path.join('Kernel_MAS'))
     sftp_file_transfer(sftp, output_dir)
     sftp.close()
+    logger.info(f"Transfering files at {output_dir} to the Davinci board successfully completed.")
 
     # Find host code
     host_code = find_host_code(output_dir)
@@ -67,33 +76,50 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
         gpp_command.extend(libs)
     gpp_command = ' '.join(gpp_command)
 
+    command = f'source ~/cann_install/latest/bin/setenv.bash && cd Kernel_MAS && {gpp_command} && ./a.out'
+    logger.info("Executing command in the Davinci board...")
+    logger.info("Content of the command:")
+    logger.info(command)
+
     # Compile host code and execute binary to get results 
     try:
-        stdin, stdout, stderr = ssh.exec_command(f'source ~/cann_install/latest/bin/setenv.bash && cd Kernel_MAS && {gpp_command} && ./a.out', timeout=60)
+        stdin, stdout, stderr = ssh.exec_command(command, timeout=60)
         exit_status = stdout.channel.recv_exit_status()
-        error =  stderr.read().decode().strip()
+        error = stderr.read().decode().strip()
         host_code_log = stdout.read().decode().strip() # make sure host code logs useful information cause it will be used by the agents!
         ssh.close() 
         # raise error if kernel launch resulted in any errors
         if exit_status != 0:
+            logger.error(error)
             raise Exception(error)
     # raise error if kernel launch took too long
     except TimeoutError:
+        logger.error('Kernel execution took longer than 60s!')
         raise Exception('Kernel execution took longer than 60s!')
     
+    logger.info("Executing command in the Davinci board successfully completed.")
+
     # Check if CCE kernel output matches Triton kernel output
-    logger.info(host_code_log)
     result = re.findall("❌ Output mismatch.", host_code_log)
-    if result == []:
-        return True
-    else:
+    if result != []:
+        logger.error(host_code_log)
         raise Exception(host_code_log)
+    
+    logger.info(host_code_log)
+    logger.info("Checking correctness of final answer successfully completed.")
+
+    return True
+
     
 # Order of arguments matter in this function. final_answer and agent_memory should always be first and second argument. 
 def is_compiled_correct(final_answer: str, agent_memory,
                         cce_flags: Dict, gpp_flags: Dict,
                         kernel_path: str,
                         check_correctness: bool = True) -> bool:
+    logger.info("Checking compilation and correctness of final answer...")
+    logger.info("Final answer provided by the agent:")
+    logger.info(final_answer)
+
     # Copy host code and golden data for the kernel into the outputs directory
     kernel_dir = os.path.dirname(kernel_path)
     kernel_name = os.path.basename(kernel_path).split('.')[0]
@@ -104,11 +130,14 @@ def is_compiled_correct(final_answer: str, agent_memory,
         f.write(final_answer)
     # Check if cce kernel code can be compiled
     is_compilable(cce_file, cce_flags)
-    logger.info("Your code is compiled!")
+    logger.info("Code is compiled!")
+
     # Check if kernel code output is correct 
     if check_correctness:
         is_correct(output_dir, gpp_flags)
-        logger.info("Your code is compiled and it is correct!")
+        logger.info("Code is compiled and its output is correct!")
+
+    logger.info("Checking compilation and correctness of final answer successfully completed.")
 
     return True
 

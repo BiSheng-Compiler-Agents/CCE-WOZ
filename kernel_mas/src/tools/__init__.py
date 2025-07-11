@@ -1,1 +1,1 @@
-from .syntax_verifier import SyntaxVerifier
+from .syntax_verifier import CCECVerifier
