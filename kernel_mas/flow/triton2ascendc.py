@@ -3,6 +3,7 @@ import os
 script_path = os.path.dirname(__file__)
 sys.path.append(os.path.join(script_path, "../src"))
 sys.path.append(os.path.join(script_path, "../src/agents/"))
+sys.path.insert(0, '.')
 
 from smolagents.monitoring import (
     LogLevel,
@@ -20,21 +21,27 @@ from tools.tools import (
 
 from translate_config import qwen_32b_quantized_model_vllm_web
 
-import debugpy
-debugpy.listen(("0.0.0.0", 5678))
-print("Waiting for debugger to attach...")
-debugpy.wait_for_client()
+# import debugpy
+# debugpy.listen(("0.0.0.0", 5678))
+# print("Waiting for debugger to attach...")
+# debugpy.wait_for_client()
 
 def main(task_description: str):
-    tools = [
-        FileSaveTool(), 
-        # FileLoadTool(),
-        CCECompileTool(env_path=".env"),
+    managed_agents = [
+        TranslateAgent(
+            tools = [CCECompileTool(env_path=".env")],
+            prompt_path="triton_syntax_check.yaml",
+            model=qwen_32b_quantized_model_vllm_web,
+            max_steps=10,
+            verbosity_level=LogLevel.INFO,
+            name="SyntaxCheckAgent",
+            description="A validation agent responsible for checking the **syntax correctness** of Ascend C (`.cce`) kernel files using the 'CCECompileTool'. Accept positional argument: 'cce_path'",            
+            managed_agents=[],
+        )
     ]
-    managed_agents = []
 
     agent = TranslateAgent(
-        tools=tools,
+        tools=[FileSaveTool()],
         prompt_path="triton_transform.yaml",
         model=qwen_32b_quantized_model_vllm_web,
         max_steps=10,
@@ -50,8 +57,8 @@ Follow this strict procedure:
 
 1. Convert to CCE kernel (do NOT call final_answer yet).
 2. Save the code using `save_cce_file(destination_path="softmax.cce", ...)`.
-3. Then immediately call `compile_cce(cce_path="softmax.cce")` to check syntax.
-4. If `compile_cce` reports errors, fix the code, and **overwrite** using `save_cce_file`.
+3. Then immediately call the SyntaxCheckAgent to check syntax.
+4. If the syntax checker agent reports errors, fix the code, and **overwrite** using `save_cce_file`.
 5. Repeat step 3–4 until there are no syntax errors.
 6. Once compilation succeeds, call `final_answer(...)` to finish.
 

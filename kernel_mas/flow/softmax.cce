@@ -1,70 +1,66 @@
-#include <tengine/tengine.h>
-
-#define BLOCK_SIZE 32
-
-void softmax_kernel(__gm__ float* output_ptr, __gm__ const float* input_ptr, int input_row_stride, int output_row_stride, int n_rows, int n_cols, int num_stages) {
-    // Get the current block index
-    int row_start = get_block_idx();
-    int row_step = get_num_blocks();
+__kernel void softmax_kernel(__global float* output_ptr, __global const float* input_ptr, int input_row_stride, int output_row_stride, int n_rows, int n_cols, int BLOCK_SIZE, int num_stages) {
+    int row_start = get_group_id(0);
+    int row_step = get_num_groups(0);
 
     for (int row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
-        // Calculate the starting pointer for the current row
-        __gm__ const float* row_start_ptr = input_ptr + row_idx * input_row_stride;
-
-        // Initialize column offsets
+        int row_start_ptr = input_ptr + row_idx * input_row_stride;
         int col_offsets[BLOCK_SIZE];
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
             col_offsets[i] = i;
         }
-
-        // Load the row into UB (User Buffer)
-        __ubuf__ float row[BLOCK_SIZE];
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        int input_ptrs[BLOCK_SIZE];
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            input_ptrs[i] = row_start_ptr + col_offsets[i];
+        }
+        float row[BLOCK_SIZE];
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
             if (col_offsets[i] < n_cols) {
-                row[i] = row_start_ptr[col_offsets[i]];
+                row[i] = input_ptrs[i];
             } else {
                 row[i] = -INFINITY;
             }
         }
-
-        // Compute max value in the row
         float max_val = -INFINITY;
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
             if (row[i] > max_val) {
                 max_val = row[i];
             }
         }
-
-        // Subtract max value for numerical stability
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
             row[i] -= max_val;
         }
-
-        // Exponentiate the values
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
-            row[i] = expf(row[i]);
+        float numerator[BLOCK_SIZE];
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            numerator[i] = exp(row[i]);
         }
-
-        // Sum the exponentiated values
-        float sum = 0.0f;
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        float denominator = 0.0f;
+        #pragma unroll
+        for (int i =  0; i < BLOCK_SIZE; i++) {
             if (col_offsets[i] < n_cols) {
-                sum += row[i];
+                denominator += numerator[i];
             }
         }
-
-        // Normalize the values
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
-            if (col_offsets[i] < n_cols) {
-                row[i] /= sum;
-            }
+        float softmax_output[BLOCK_SIZE];
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            softmax_output[i] = numerator[i] / denominator;
         }
-
-        // Store the results back to global memory
-        __gm__ float* output_row_start_ptr = output_ptr + row_idx * output_row_stride;
-        for (int i = 0; i < BLOCK_SIZE; ++i) {
+        int output_row_start_ptr = output_ptr + row_idx * output_row_stride;
+        int output_ptrs[BLOCK_SIZE];
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            output_ptrs[i] = output_row_start_ptr + col_offsets[i];
+        }
+        #pragma unroll
+        for (int i = 0; i < BLOCK_SIZE; i++) {
             if (col_offsets[i] < n_cols) {
-                output_row_start[output_row_start_ptr + col_offsets[i]] = row[i];
+                output_ptrs[i] = softmax_output[i];
             }
         }
     }
