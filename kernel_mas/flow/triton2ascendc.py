@@ -20,6 +20,11 @@ from tools.tools import (
 
 from translate_config import qwen_32b_quantized_model_vllm_web
 
+import debugpy
+debugpy.listen(("0.0.0.0", 5678))
+print("Waiting for debugger to attach...")
+debugpy.wait_for_client()
+
 def main(task_description: str):
     tools = [
         FileSaveTool(), 

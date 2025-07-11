@@ -123,7 +123,7 @@ class FileSaveTool(Tool):
                 file.write(cce_program)
         except FileNotFoundError:
             return f"Destination path: {destination_path} doesn't exist."
-        return f"Program saved successfully at {destination_path}. ✅ Next, call `compile_cce(cce_path='softmax_kernel.cce')` to validate the syntax." 
+        return f"Program saved successfully at {destination_path}. ✅ Next step, PLEASE MAKE A TOOL CALL to `compile_cce` directly. to validate the syntax. DO NOT DO anything else." 
 
 
 class CCECompileTool(Tool):

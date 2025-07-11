@@ -136,7 +136,7 @@ class VLLMModelClient(Model):
             "tools": tools_to_call_from,
             "stop": stop_sequences,
             "max_gen_len": kwargs.get("max_gen_len", 8192),
-            "temperature": kwargs.get("temperature", 0.3),
+            "temperature": kwargs.get("temperature", 0.5),
             "top_p": kwargs.get("top_p", 0.9),
             "guided_grammar": grammar if grammar else None,
             "guided_decoding_backend": "xgrammar"
