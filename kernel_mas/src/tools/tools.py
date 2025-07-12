@@ -123,7 +123,7 @@ class FileSaveTool(Tool):
                 file.write(cce_program)
         except FileNotFoundError:
             return f"Destination path: {destination_path} doesn't exist."
-        return f"Program saved successfully at {destination_path}. ✅ Next step, PLEASE MAKE A TOOL CALL to `compile_cce` directly. to validate the syntax. DO NOT DO anything else." 
+        return f"Program saved successfully at {destination_path}." 
 
 
 class CCECompileTool(Tool):
@@ -168,6 +168,7 @@ class CCECompileTool(Tool):
         self.cann_env_path = os.environ.get("CANN_ENV_PATH", "~/cann_install/latest/bin/setenv.bash")
 
         self.dry_run = dry_run
+
     def forward(self, cce_path: str) -> AgentText:
         local_path = os.path.abspath(cce_path)
         if not os.path.exists(local_path):

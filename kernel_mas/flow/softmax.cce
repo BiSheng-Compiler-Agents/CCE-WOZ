@@ -3,63 +3,67 @@ __kernel void softmax_kernel(__global float* output_ptr, __global const float* i
     int row_step = get_num_groups(0);
 
     for (int row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        // The stride represents how much we need to increase the pointer to advance 1 row
         int row_start_ptr = input_ptr + row_idx * input_row_stride;
+
+        // The block size is the next power of two greater than n_cols, so we can fit each
+        // row in a single block
         int col_offsets[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
             col_offsets[i] = i;
         }
+
         int input_ptrs[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
             input_ptrs[i] = row_start_ptr + col_offsets[i];
         }
+
+        // Load the row into SRAM, using a mask since BLOCK_SIZE may be > than n_cols
+        int mask[BLOCK_SIZE];
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            mask[i] = col_offsets[i] < n_cols;
+        }
+
         float row[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
-            if (col_offsets[i] < n_cols) {
-                row[i] = input_ptrs[i];
-            } else {
-                row[i] = -INFINITY;
-            }
+            row[i] = mask[i] ? input_ptrs[i] : -INFINITY;
         }
+
+        // Subtract maximum for numerical stability
         float max_val = -INFINITY;
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
-            if (row[i] > max_val) {
-                max_val = row[i];
-            }
+            max_val = max(max_val, row[i]);
         }
-        #pragma unroll
+
         for (int i = 0; i < BLOCK_SIZE; i++) {
             row[i] -= max_val;
         }
+
+        // Note that exponentiation in Triton is fast but approximate (i.e., think __expf in CUDA)
         float numerator[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
             numerator[i] = exp(row[i]);
         }
-        float denominator = 0.0f;
-        #pragma unroll
-        for (int i =  0; i < BLOCK_SIZE; i++) {
-            if (col_offsets[i] < n_cols) {
-                denominator += numerator[i];
-            }
+
+        float denominator = 0.0;
+        for (int i = 0; i < BLOCK_SIZE; i++) {
+            denominator += numerator[i];
         }
+
         float softmax_output[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
             softmax_output[i] = numerator[i] / denominator;
         }
+
+        // Write back output to DRAM
         int output_row_start_ptr = output_ptr + row_idx * output_row_stride;
         int output_ptrs[BLOCK_SIZE];
-        #pragma unroll
         for (int i = 0; i < BLOCK_SIZE; i++) {
             output_ptrs[i] = output_row_start_ptr + col_offsets[i];
         }
-        #pragma unroll
+
         for (int i = 0; i < BLOCK_SIZE; i++) {
-            if (col_offsets[i] < n_cols) {
+            if (mask[i]) {
                 output_ptrs[i] = softmax_output[i];
             }
         }

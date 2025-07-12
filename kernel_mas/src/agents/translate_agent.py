@@ -123,7 +123,7 @@ class TranslateAgent(MultiStepAgent):
 
         memory_step.tool_calls = [ToolCall(name=tool_name, arguments=tool_arguments, id=tool_call_id)]
 
-        # 如果是final_answer工具，直接返回答案
+        # If LLM called 'final_answer', return it directly
         if tool_name == "final_answer":
             if isinstance(tool_arguments, dict):
                 answer = tool_arguments.get("answer", tool_arguments)
@@ -150,7 +150,7 @@ class TranslateAgent(MultiStepAgent):
             memory_step.action_output = final_answer
             return final_answer
 
-        # 否则执行工具调用
+        # Otherwise, execute 'tool_call'
         if tool_arguments is None:
             tool_arguments = {}
 
@@ -190,7 +190,7 @@ class TranslateAgent(MultiStepAgent):
         Override MultiStepAgent _execute_step to integrate with step() and tool execution.
         """
         result = self.step(memory_step)
-        # step返回不为空即为最终答案
+        # If step != None, then final answer reached
         if result is not None:
             return result
         return None
@@ -201,7 +201,6 @@ class TranslateAgent(MultiStepAgent):
         
         tool = self.tools[tool_name]
         try:
-            # 假设工具支持传入字典参数调用
             result = tool(tool_arguments)
         except Exception as e:
             self.logger.log(f"Error executing tool '{tool_name}': {e}", level=LogLevel.ERROR)

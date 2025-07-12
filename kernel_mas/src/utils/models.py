@@ -75,14 +75,14 @@ class VLLMModelClient(Model):
             raise ValueError(f"No valid JSON object found in output! output:\n{output}")
 
     def parse_tool_call_json_from_model_output(raw_model_output: str) -> dict:
-        # Step 1: 先解析完整 JSON response
+        # Step 1: Try parsing the entire JSON response
         try:
             response = json.loads(raw_model_output)
             content = response['choices'][0]['message']['content']
         except Exception as e:
             raise ValueError(f"Failed to parse model JSON response: {e}")
 
-        # Step 2: 正则提取所有 <tool_call>{...}</tool_call> 中的 JSON
+        # Step 2: Extract <tool_call>{...}</tool_call> from the output with regex
         import re
         tool_call_json_strs = re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content, re.DOTALL)
         if not tool_call_json_strs:
@@ -155,7 +155,7 @@ class VLLMModelClient(Model):
                     return obj_or_str
             return obj_or_str
 
-        # 如果只有 final_answer 工具，直接包装
+        # If 'final_answer' is called, return the raw string directly
         if tools_to_call_from and len(tools_to_call_from) == 1 and tools_to_call_from[0]['function']['name'] == "final_answer":
             return ChatMessage(
                 role="assistant",
@@ -166,7 +166,7 @@ class VLLMModelClient(Model):
                         type="function",
                         function=ChatMessageToolCallDefinition(
                             name="final_answer",
-                            arguments=output  # final_answer 默认允许直接接收字符串
+                            arguments=output
                         ),
                     )
                 ],
@@ -178,7 +178,7 @@ class VLLMModelClient(Model):
         except Exception as e:
             raise Exception("Model returned unexpected format!") from e
 
-        # ✅ Case 1: structured tool_calls
+        # ✅ Case 1: LLM returned simple structured tool_calls
         if message.get("tool_calls"):
             tool_calls_raw = message["tool_calls"]
             tool_calls = []
@@ -202,7 +202,7 @@ class VLLMModelClient(Model):
                 raw=json.dumps(full_response),
             )
 
-        # ✅ Case 2: content 中嵌入了 <tool_call>...</tool_call> 字符串
+        # ✅ Case 2: LLM returned tool name within '<tool_call>...</tool_call>'
         elif message.get("content") and "<tool_call>" in message["content"]:
             tool_call_jsons = re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", message["content"], re.DOTALL)
             if not tool_call_jsons:
@@ -231,7 +231,7 @@ class VLLMModelClient(Model):
                 raw=message["content"],
             )
 
-        # ✅ Case 3: message["content"] 就是纯 JSON 字符串
+        # ✅ Case 3: LLM returned a JSON string
         elif message.get("content"):
             try:
                 func = json.loads(message["content"])
@@ -251,10 +251,10 @@ class VLLMModelClient(Model):
                     raw=message["content"],
                 )
             except Exception as e:
-                # 如果不是合法 JSON，说明不是 tool call，fall through 到 error
+                # Illegal JSON string
                 raise ValueError(f"Failed to parse tool_call JSON: {e}")  
 
-        # ❌ 无工具调用，直接失败
+        # ❌ Cannot find any tool call from the LLM output
         raise Exception("Model did not call any tools. Call `final_answer` tool to return a final answer.")
 
 

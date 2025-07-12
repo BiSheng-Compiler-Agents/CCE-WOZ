@@ -57,7 +57,7 @@ Follow this strict procedure:
 
 1. Convert to CCE kernel (do NOT call final_answer yet).
 2. Save the code using `save_cce_file(destination_path="softmax.cce", ...)`.
-3. Then immediately call the SyntaxCheckAgent to check syntax.
+3. Call the SyntaxCheckAgent in the managed agents list to check syntax.
 4. If the syntax checker agent reports errors, fix the code, and **overwrite** using `save_cce_file`.
 5. Repeat step 3–4 until there are no syntax errors.
 6. Once compilation succeeds, call `final_answer(...)` to finish.
