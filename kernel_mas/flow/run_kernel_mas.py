@@ -1,0 +1,62 @@
+import os
+
+cwd = os.getcwd()
+head, tail = os.path.split(cwd)
+assert tail == "t-llm-compiler", "Please run the tool from t-llm-compiler directory!"
+
+import sys
+sys.path.insert(0, '.')
+
+from kernel_mas.src.utils import set_logger, check_env, check_config, get_logger, register_telemetry, register_agent
+from argparse import ArgumentParser
+import json
+from kernel_mas import DATASET_PATH, CONFIG_PATH
+import logging
+
+logger = get_logger(__name__, enable_console=True)
+
+def main(args):
+    # Configure root logger 
+    set_logger(args.experiment, level=logging.INFO)
+
+    # Check enironment variables
+    check_env()
+
+    # Read config file 
+    with open(os.path.join(CONFIG_PATH, f'{args.config}.json'), 'r') as f:
+        config = json.load(f)
+
+    # Check config file
+    check_config(config)
+    
+    # Register telemetry
+    register_telemetry()
+
+    # Register MAS
+    agent, user_prompt = register_agent(config, args)
+    logger.info('Content of system prompt to the core agent:')
+    logger.info(agent.system_prompt)
+
+    # read kernel
+    with open(os.path.join(DATASET_PATH, args.kernel), 'r') as file:
+        kernel_code = file.read()    
+    logger.info('Provided Triton kernel to translate:')
+    logger.info(kernel_code)
+
+    # Run the MAS 
+    user_prompt = user_prompt.replace('{ORIGINAL}', kernel_code)
+    logger.info('Content of user prompt to the core agent:')
+    logger.info(user_prompt)
+
+    logger.info('Running agent...')   
+    agent.run(user_prompt)
+    logger.info('Running agent successfully completed.')   
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description='Multi-Agent System CCE Kernel Generation')
+    parser.add_argument('--config', required=True, type=str, help="Name of the config file in configs folder to use for the translation.")
+    parser.add_argument('--kernel', required=True, type=str, help="Path to the Triton kernel source code in the datasets folder (e.g. Triton_kernels/vector-add_kernel.py).")
+    parser.add_argument('--experiment', required=True, type=str, help="Name of the experiment. Used to initialize logger.")
+    args = parser.parse_args()
+
+    main(args)

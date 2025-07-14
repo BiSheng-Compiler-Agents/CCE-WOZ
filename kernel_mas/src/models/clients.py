@@ -21,7 +21,7 @@ from smolagents.models import (
     remove_stop_sequences,
     ChatMessage,
     ChatMessageToolCall,
-    ChatMessageToolCallDefinition
+    ChatMessageToolCallFunction
 )
 from smolagents.utils import _is_package_available
 
@@ -164,7 +164,7 @@ class VLLMModelClient(Model):
                     ChatMessageToolCall(
                         id="".join(random.choices("0123456789", k=5)),
                         type="function",
-                        function=ChatMessageToolCallDefinition(
+                        function=ChatMessageToolCallFunction(
                             name="final_answer",
                             arguments=output
                         ),
@@ -191,7 +191,7 @@ class VLLMModelClient(Model):
                     ChatMessageToolCall(
                         id=tool_call.get("id", "".join(random.choices("0123456789", k=5))),
                         type="function",
-                        function=ChatMessageToolCallDefinition(name=name, arguments=arguments),
+                        function=ChatMessageToolCallFunction(name=name, arguments=arguments),
                     )
                 )
 
@@ -218,7 +218,7 @@ class VLLMModelClient(Model):
                         ChatMessageToolCall(
                             id="".join(random.choices("0123456789", k=5)),
                             type="function",
-                            function=ChatMessageToolCallDefinition(name=name, arguments=arguments),
+                            function=ChatMessageToolCallFunction(name=name, arguments=arguments),
                         )
                     )
                 except json.JSONDecodeError as e:
@@ -245,7 +245,7 @@ class VLLMModelClient(Model):
                         ChatMessageToolCall(
                             id="".join(random.choices("0123456789", k=5)),
                             type="function",
-                            function=ChatMessageToolCallDefinition(name=name, arguments=arguments),
+                            function=ChatMessageToolCallFunction(name=name, arguments=arguments),
                         )
                     ],
                     raw=message["content"],

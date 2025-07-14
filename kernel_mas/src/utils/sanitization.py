@@ -8,6 +8,8 @@ import logging
 from typing import *
 from kernel_mas.src.utils import get_logger
 import json
+from pathlib import Path
+from jsonschema import validate
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -17,9 +19,10 @@ def check_env() -> None:
     
     """
     logger.info("Checking environment variables...")
-    env_file = find_dotenv()
+    env_file = Path(__file__).parent.parent.parent / 'flow/.env'
+    dirname = os.path.dirname(env_file)
     if not load_dotenv(env_file):
-        raise Exception('Could not find .env file! Please create a .env file with all environment variables.')
+        raise Exception(f'Could not find .env file! Please create a .env file with all environment variables in the {dirname} directory.')
     try: 
         _ = os.environ['SSH_HOSTIP']
         _ = os.environ['SSH_USERNAME']
@@ -55,32 +58,72 @@ def check_env() -> None:
     logger.info("Conent of .env file:")
     logger.info(''.join(existing_lines))
 
-
 def check_config(config: Dict) -> None:
     """
-    Check necessary config options are provided. If not set to default value with warnings.
+    Check necessary config options are provided.
 
     """
     logger.info("Checking config items...")
-    if "cce_compiler" not in config.keys():
-        logger.warning("cce_compiler item was not found in the config file!" \
-        " Setting it to None.")
-        config["cce_compiler"] = None
-    if "gpp_compiler" not in config.keys():
-        logger.warning("gpp_compiler item was not found in the config file!" \
-        " Setting it to None.")
-        config["gpp_compiler"] = None
-    if "generator_agent" not in config.keys():
-        raise Exception("generator_agent item was not found in the config file!" \
-        " You must at least specify the model_id and api_base in the generator_agent dict.")
-    if "generator_agent_prompt" not in config.keys():
-        logger.warning("generator_agent_prompt item was not found in the config file!" \
-        " Base prompt will be used.")
-        config["generator_agent_prompt"] = 'base'
-    if "check_correctness" not in config.keys():
-        logger.warning("check_correctness item was not found in the config file!" \
-        " Setting it to True.")
-        config["check_correctness"] = True
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "name": { "type": "string" },
+            "class": { "type": "string" },
+            "params": {
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "class": { "type": "string" },
+                            "params": { "type": "object" }
+                            },
+                        "required": ["name", "class", "params"]
+                        },
+                    "tools": {
+                        "type": "array",
+                        "default": [],
+                        "items": { 
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "class": { "type": "string" },
+                                "params": { "type": "object" }
+                                },
+                            "required": ["name", "class", "params"]
+                            }
+                        },
+                    "managed_agents": {
+                        "type": "array",
+                        "default": [],
+                        "items": { "$ref": "#" }
+                        },
+                    "final_answer_checks": {
+                        "type": "array",
+                        "default": [],
+                        "items": { 
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "function": { "type": "string" },
+                                "params": { "type": "object" }
+                                },
+                            "required": ["name", "function", "params"]
+                            }
+                        },
+                    "prompt": { "type": "string", "default": "base" },
+                    "name": { "type":  ["string", "null"], "default": "Must be initialized for managed agents. Set to null for core agent." },
+                    "description": { "type": ["string", "null"], "default": "Must be initialized for managed agents. Set to null for core agent." }
+                    },
+                "required": ["model", "tools", "managed_agents", "final_answer_checks", "prompt", "name", "description"]
+                }
+            },
+        "required": ["name", "class", "params"]
+        }
+    
+    validate(config, schema)
     logger.info("Checking config items successfully completed!")
     logger.info("Conent of config file:")
     logger.info(json.dumps(config, indent=4))

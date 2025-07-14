@@ -2,7 +2,7 @@ import sys
 sys.path.insert(0, '.')
 
 import textwrap
-from kernel_mas.src.tools import CCECVerifier
+from kernel_mas.src.tools import CCECTool
 import logging
 import paramiko
 import os
@@ -17,7 +17,7 @@ logger = get_logger(__name__, enable_console=True)
 
 def is_compilable(cce_file: str, cce_flags: Dict) -> bool:
     logger.info("Checking compilation of final answer...")
-    compile_result = CCECVerifier.compile(cce_file, **(cce_flags or {}))
+    compile_result = CCECTool.compile(cce_file, **(cce_flags or {}))
     if not compile_result['status']:
         # raise compiler error instead of returning False for additional info
         logger.error(compile_result['compiler_stderr'])
@@ -114,7 +114,7 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
 # Order of arguments matter in this function. final_answer and agent_memory should always be first and second argument. 
 def is_compiled_correct(final_answer: str, agent_memory,
                         cce_flags: Dict, gpp_flags: Dict,
-                        kernel_path: str,
+                        kernel_path: str, experiment: str,
                         check_correctness: bool = True) -> bool:
     logger.info("Checking compilation and correctness of final answer...")
     logger.info("Final answer provided by the agent:")
@@ -123,7 +123,7 @@ def is_compiled_correct(final_answer: str, agent_memory,
     # Copy host code and golden data for the kernel into the outputs directory
     kernel_dir = os.path.dirname(kernel_path)
     kernel_name = os.path.basename(kernel_path).split('.')[0]
-    output_dir = os.path.join(OUTPUT_PATH, kernel_dir)
+    output_dir = os.path.join(OUTPUT_PATH, experiment, kernel_dir)
     shutil.copytree(os.path.join(DATASET_PATH, kernel_dir), output_dir, dirs_exist_ok=True)
     cce_file = os.path.join(output_dir, f'{kernel_name}.cce')
     with open(cce_file, 'w') as f:

@@ -1,3 +1,4 @@
-smolagents
+smolagents >= 1.20.0
 smolagents[telemetry,toolkit]
 smolagents[litellm]
+transformers

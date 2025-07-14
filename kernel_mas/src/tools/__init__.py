@@ -1,2 +1,2 @@
-from .syntax_verifier import SyntaxVerifier
-from .tools import *
+from .syntax_verifier import CCECTool
+from .file import *

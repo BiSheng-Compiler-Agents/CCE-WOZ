@@ -14,7 +14,7 @@ from kernel_mas.src.utils import get_logger
 
 logger = get_logger(__name__, enable_console=True)
 
-class CCECVerifier(Tool):
+class CCECTool(Tool):
     name = "syntax_verifier_tool"
     description = """
     This is a tool that uses CCE compiler to check for any compilation errors.
@@ -48,7 +48,7 @@ class CCECVerifier(Tool):
             file.write(code)
 
         # Compile the file
-        compile_result = CCECVerifier.compile(cce_file, **(self.compiler_options or {}))
+        compile_result = CCECTool.compile(cce_file, **(self.compiler_options or {}))
 
         # Clean up
         shutil.rmtree(temp_path)

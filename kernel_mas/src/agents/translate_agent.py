@@ -20,7 +20,6 @@ from rich.console import (
 from rich.rule import Rule
 from rich.syntax import Syntax
 
-console = Console(width=200)
 YELLOW_HEX = "#d4b702"
 
 from smolagents import (
@@ -66,13 +65,13 @@ class TranslateAgent(MultiStepAgent):
         self,
         tools: List[Tool],
         model: Callable[[List[Dict[str, str]]], ChatMessage],
-        prompt_path: Optional[str] = None,
+        prompt_templates: Optional[str] = None,
         planning_interval: Optional[int] = None,
         **kwargs,
     ):
-        yaml_path = os.path.join(os.path.dirname(__file__), "../../", "prompts", prompt_path)
-        with open(yaml_path, "r") as f:
-            prompt_templates = yaml.safe_load(f)
+        # yaml_path = os.path.join(os.path.dirname(__file__), "../../", "prompts", prompt_path)
+        # with open(yaml_path, "r") as f:
+        #     prompt_templates = yaml.safe_load(f)
         super().__init__(
             tools=tools,
             model=model,
