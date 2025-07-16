@@ -255,7 +255,7 @@ final_answer:
         Based on the above, please provide an answer to the following user task:
         {{task}}
     
-user: |-
+user_prompt: |-
     You are a helpful assistant specialized in translating Triton kernel code to CCE kernel code.
     Your goal is to translate a given Triton kernel code to its corresponding CCE kernel code while preserving the logic of the code.
     Rules to follow:

@@ -78,7 +78,7 @@ def check_config(config: Dict) -> None:
                         "properties": {
                             "name": { "type": "string" },
                             "class": { "type": "string" },
-                            "params": { "type": "object" }
+                            "params": { "type": "object", "default": "Make sure to provide at least the api server and model id." }
                             },
                         "required": ["name", "class", "params"]
                         },
@@ -90,7 +90,7 @@ def check_config(config: Dict) -> None:
                             "properties": {
                                 "name": { "type": "string" },
                                 "class": { "type": "string" },
-                                "params": { "type": "object" }
+                                "params": { "type": "object", "default": {} }
                                 },
                             "required": ["name", "class", "params"]
                             }
@@ -108,7 +108,7 @@ def check_config(config: Dict) -> None:
                             "properties": {
                                 "name": { "type": "string" },
                                 "function": { "type": "string" },
-                                "params": { "type": "object" }
+                                "params": { "type": "object", "default": {} }
                                 },
                             "required": ["name", "function", "params"]
                             }
