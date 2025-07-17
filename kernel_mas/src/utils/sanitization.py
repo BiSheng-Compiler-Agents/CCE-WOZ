@@ -13,7 +13,7 @@ from jsonschema import validate
 
 logger = get_logger(__name__, enable_console=True)
 
-def check_env() -> None:
+def check_env(working_dir : str = None) -> None:
     """
     Check environment variables are provided
     
