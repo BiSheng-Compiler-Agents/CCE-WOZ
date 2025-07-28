@@ -76,7 +76,9 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
         gpp_command.extend(libs)
     gpp_command = ' '.join(gpp_command)
 
-    command = f'source ~/cann_install/latest/bin/setenv.bash && cd Kernel_MAS && {gpp_command} && ./a.out'
+    bash_path = os.path.join(os.environ['CANN_PATH'], 'latest/bin/setenv.bash')
+    print(bash_path)
+    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && ./a.out'
     logger.info("Executing command in the Davinci board...")
     logger.info("Content of the command:")
     logger.info(command)
