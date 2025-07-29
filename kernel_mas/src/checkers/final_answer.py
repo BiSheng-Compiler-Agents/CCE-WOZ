@@ -77,8 +77,7 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
     gpp_command = ' '.join(gpp_command)
 
     bash_path = os.path.join(os.environ['CANN_PATH'], 'latest/bin/setenv.bash')
-    print(bash_path)
-    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && ./a.out'
+    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && time ./a.out'
     logger.info("Executing command in the Davinci board...")
     logger.info("Content of the command:")
     logger.info(command)
@@ -106,11 +105,16 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
     if result != []:
         logger.error(host_code_log)
         raise Exception(host_code_log)
-    
+
+    elapsed_time_str = re.findall("real\t(.*?)\n", error)[0]
+    minutes = elapsed_time_str.split('m')[0].strip()
+    seconds = elapsed_time_str.split('m')[1].split('s')[0].strip()
+    execution_time = 60 * minutes + seconds
+
     logger.info(host_code_log)
     logger.info("Checking correctness of final answer successfully completed.")
 
-    return True
+    return True, execution_time
 
     
 # Order of arguments matter in this function. final_answer and agent_memory should always be first and second argument. 

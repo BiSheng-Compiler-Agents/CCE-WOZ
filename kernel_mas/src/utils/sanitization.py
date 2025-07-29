@@ -3,13 +3,12 @@ sys.path.insert(0, '.')
 
 from dotenv import find_dotenv, load_dotenv
 import os
-import subprocess
-import logging
 from typing import *
 from kernel_mas.src.utils import get_logger
 import json
 from pathlib import Path
 from jsonschema import validate
+from kernel_mas import DATASET_PATH
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -108,3 +107,19 @@ def check_config(config: Dict) -> None:
     logger.info("Checking config items successfully completed!")
     logger.info("Conent of config file:")
     logger.info(json.dumps(config, indent=4))
+
+def read_kernel(kernel_path: str) -> str:
+    """
+    Reads Triton kernel file and checks for validity of the specified path
+    """
+    _, ext = os.path.splitext(kernel_path)
+    if ext != '.py':
+        raise Exception("Invalid argument for kernel! Triton kernel file must be a python file.")
+    complete_path = os.path.join(DATASET_PATH, kernel_path)
+    if os.path.exists(complete_path):
+        with open(complete_path, 'r') as file:
+            kernel_code = file.read()    
+    else:
+        raise Exception(f"Could not find the specified Triton kernel file in {complete_path}.")
+    
+    return kernel_code

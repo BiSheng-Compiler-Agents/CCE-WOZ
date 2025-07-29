@@ -6,12 +6,12 @@ import os
 from pathlib import Path
 from kernel_mas import LOG_PATH
 
-def set_logger(experiment_name: str, level=logging.INFO) -> None:
+def set_logger(dirname: str, name:str, level=logging.INFO) -> None:
     """
     Configures the root logger to print out the log into a log file
     """
-    os.makedirs(LOG_PATH, exist_ok=True)
-    file_name = os.path.join(LOG_PATH, f'{experiment_name}.txt')
+    os.makedirs(os.path.join(LOG_PATH, dirname), exist_ok=True)
+    file_name = os.path.join(LOG_PATH, dirname, f'{name}.txt')
     logging.basicConfig(
         level=level,  
         format='%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s',  
