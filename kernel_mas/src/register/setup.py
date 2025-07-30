@@ -5,10 +5,10 @@ from typing import *
 from kernel_mas.src.utils import get_logger
 from phoenix.otel import register
 from openinference.instrumentation.smolagents import SmolagentsInstrumentor
-from kernel_mas.src.agents import TranslateAgent
+from kernel_mas.src.agents import TranslateAgent, VectorAgent
 from smolagents import ToolCallingAgent, CodeAgent, LiteLLMModel
 from kernel_mas.src.models import VLLMModelClient
-from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool
+from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool, CCECompileTool
 from kernel_mas.src.checkers import is_compiled_correct
 import argparse
 from functools import partial, wraps
@@ -21,12 +21,14 @@ logger = get_logger(__name__, enable_console=True)
 
 AGENTS = {"ToolCalling": ToolCallingAgent,
           "Code": CodeAgent,
-          "Translate": TranslateAgent}
+          "Translate": TranslateAgent,
+          "Vector": VectorAgent}
 MODELS = {"VLLM": VLLMModelClient,
           "LiteLLM": LiteLLMModel}
 TOOLS = {"FileSave": FileSaveTool,
          "FileLoad": FileLoadTool,
-         "CCEC": CCECTool}
+         "CCEC": CCECTool,
+         "CCEC_KM": CCECompileTool}
 
 FINAL_ANSWER_CHECKS = {"is_compiled_correct": is_compiled_correct,
                        }
@@ -74,6 +76,9 @@ def register_agent(config: Dict, args: argparse.Namespace = None) -> Tuple[Any, 
                          f"Please select from the list of available agents:\n{AGENTS.keys()}"))
     agent_cls = AGENTS.get(agent_class)
     try:
+        # pop the 'final_answer_checks' value when registering managed agents
+        if args is None:
+            agent_params.pop("final_answer_checks")
         agent = agent_cls(tools=tools, model=model, managed_agents=managed_agents,
                         final_answer_checks=final_answer_checks, **(agent_params or {}), prompt_templates=prompt_templates)  
     except Exception as e:
@@ -146,8 +151,13 @@ def register_final_answer_check(final_answer_check_config: Dict, args: argparse.
     logger.info('Registering final answer check successfully completed.')
     return wrapped
 
-def register_telemetry() -> None:
-    logger.info('Registering telemetry...')
+def register_telemetry(has_custom_agent : bool = False) -> None:
+    logger.info('Registering default smolagents telemetry...')
     register()
     SmolagentsInstrumentor().instrument()
-    logger.info('Registering telemetry successfully completed.')
+    logger.info('Registering smolagents telemetry successfully completed.')
+    
+    # Custom agent subclassing from 'MultiStepAgent' needs a special handler for OpenTelemetry
+    if has_custom_agent:
+        logger.info("Registering custom agents' telemetry...")
+        

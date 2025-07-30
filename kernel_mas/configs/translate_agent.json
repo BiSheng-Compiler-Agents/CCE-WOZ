@@ -1,81 +1,136 @@
 {
-    "name": "Custom Translator agent",
+    "name": "CCE WOZ Manager Agent",
     "class": "Translate",
     "params": {
         "model": {
-            "name": "Custom Translator agent model",
+            "name": "CCE WOZ Manager Agent",
             "class": "VLLM",
             "params": {
-                "api_base": "http://localhost:3260/v1/chat/completions",
+                "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
                 "max_gen_len": 16000
             }
         },
-        "max_steps": 30,
+        "max_steps": 100,
         "max_tool_threads": 1,
-        "tools": [
+        "tools": [],
+        "managed_agents": [
             {
-                "name": "CCEC Tool",
-                "class": "CCEC",
-                "params": { 
-                    "compiler_options" : {
-                        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
-                        "--cce-aicore-arch=dav-m300",
-                        "-mllvm", "-cce-aicore-function-stack-size=16000",
-                        "-mllvm", "-cce-aicore-fp-ceiling=2",
-                        "-mllvm", "-cce-aicore-record-overflow=false",
-                        "--cce-auto-sync",
-                        "-mllvm", "-api-deps-filter"],
-                        "includes": ["/usr/include/c++/12",
-                        "/usr/include/x86_64-linux-gnu/c++/12"]
-                    }
-                }
-            },
-            {
-                "name": "FileSave",
-                "class": "FileSave",
-                "params": { 
-                }
-            },
-            {
-                "name": "FileLoad",
-                "class": "FileLoad",
-                "params": { 
-                }
-            }
-        ],
-        "managed_agents": [],
-        "final_answer_checks": [
-            {
-                "name": "Compilation & Correctness",
-                "function": "is_compiled_correct",
+                "name": "Custom Translator Agent",
+                "class": "Translate",
                 "params": {
-                    "cce_flags": {
-                        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
-                        "--cce-aicore-arch=dav-m300",
-                        "-mllvm", "-cce-aicore-function-stack-size=16000",
-                        "-mllvm", "-cce-aicore-fp-ceiling=2",
-                        "-mllvm", "-cce-aicore-record-overflow=false",
-                        "--cce-auto-sync",
-                        "-mllvm", "-api-deps-filter"],
-                        "includes": ["/usr/include/c++/12",
-                        "/usr/include/x86_64-linux-gnu/c++/12"]
+                    "model": {
+                        "name": "Custom Translator Agent Model",
+                        "class": "VLLM",
+                        "params": {
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
+                            "max_gen_len": 16000
+                        }
                     },
-                    "gpp_flags": {
-                        "compiler_flags": ["-O2"],
-                        "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
-                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
-                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
-                        "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
-                        "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
-                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
-                        "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+                    "max_steps": 50,
+                    "max_tool_threads": 1,
+                    "tools": [
+                        {
+                            "name": "FileSave",
+                            "class": "FileSave",
+                            "params": {}
+                        },
+                        {
+                            "name": "FileLoad",
+                            "class": "FileLoad",
+                            "params": {}
+                        }
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [],
+                    "prompt": "cce_translator",
+                    "name": "cce_translator",
+                    "description": "A code converter. Receive a Triton kernel written in Python and convert it into a valid, semantically equivalent CCE kernel using Ascend AI Core syntax"
+                }
+            },
+            {
+                "name": "Custom Optimize Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Custom Optimize Agent Model",
+                        "class": "VLLM",
+                        "params": {
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
+                            "max_gen_len": 16000
+                        }
                     },
-                    "check_correctness": true
+                    "max_steps": 50,
+                    "max_tool_threads": 1,
+                    "managed_agents": [],
+                    "tools": [],
+                    "final_answer_checks": [],
+                    "prompt": "cce_optimizer",
+                    "name": "cce_optimizer",
+                    "description": "A CCE kernel optimizer to vectorize and optimize an already valid CCE kernel"
+                }
+            },            
+            {
+                "name": "Custom Verify Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Custom Verify Agent Model",
+                        "class": "VLLM",
+                        "params": {
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
+                            "max_gen_len": 16000
+                        }
+                    },
+                    "max_steps": 50,
+                    "max_tool_threads": 1,
+                    "managed_agents": [],
+                    "tools": [
+                        {
+                            "name": "CCEC_KM",
+                            "class": "CCEC_KM",
+                            "params": { 
+                                "env_path" : ".env"
+                            }
+                        }
+                    ],
+                    "final_answer_checks": [],
+                    "prompt": "cce_verifier",
+                    "name": "cce_verifier",
+                    "description": "A compiler tool wrapper for verifying CCE kernel syntax. Receive a path to CCE kernel and Call `compile_cce(cce_path=...)`"
+                }
+            },
+            {
+                "name": "Custom Fixer Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Custom Fixing Agent Model",
+                        "class": "VLLM",
+                        "params": {
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
+                            "max_gen_len": 16000
+                        }
+                    },
+                    "max_steps": 50,
+                    "max_tool_threads": 1,
+                    "tools": [
+                        {
+                            "name": "FileSave",
+                            "class": "FileSave",
+                            "params": {}
+                        }
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [],
+                    "prompt": "cce_fixer",
+                    "name": "cce_fixer",
+                    "description": "A CCE kernel fixer. Receive a faulty CCE kernel code and a list of compilation errors from `compile_cce.` Return a corrected CCE kernel."
                 }
             }
         ],
-        "prompt": "triton_transform",
+        "final_answer_checks": [],
+        "prompt": "cce_manager",
         "name": null,
         "description": null
-  }
+    }
 }

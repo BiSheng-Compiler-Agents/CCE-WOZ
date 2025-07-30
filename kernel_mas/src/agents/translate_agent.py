@@ -31,6 +31,10 @@ from smolagents import (
     Tool,
 )
 
+from smolagents.tools import (
+    validate_tool_arguments,
+)
+
 from smolagents.models import (
     ChatMessage,
     ChatMessageStreamDelta,
@@ -50,6 +54,7 @@ from smolagents.utils import (
     AgentParsingError,
     AgentGenerationError,
     AgentToolExecutionError,
+    AgentToolCallError,
 )
 
 from smolagents.memory import (
@@ -82,13 +87,25 @@ class TranslateAgent(MultiStepAgent):
             tools=tools,
             model=model,
             planning_interval=planning_interval,
+            prompt_templates=prompt_templates,            
             **kwargs,
         )
         self.context = {}
 
     def initialize_system_prompt(self) -> str:
+        # Get the system prompt template (may be empty)
+        template = self.prompt_templates.get("system_prompt", "").strip()
+
+        # If the template is empty, generate a fallback template using agent tasks
+        if not template:
+            # Collect 'task' fields from all managed agents
+            tasks = [agent.get("task", "") for agent in self.managed_agents if agent.get("task", "").strip()]
+            # Format them as bullet points or any desired structure
+            template = "\n".join(f"- {task}" for task in tasks)
+
+        # Now populate the final system prompt using the (possibly fallback) template
         system_prompt = populate_template(
-            self.prompt_templates.get("system_prompt", ""),
+            template,
             variables={"tools": self.tools, "managed_agents": self.managed_agents},
         )
         return system_prompt
@@ -112,7 +129,7 @@ class TranslateAgent(MultiStepAgent):
         """
         parallel_calls: dict[str, ToolCall] = {}
         assert chat_message.tool_calls is not None
-        for chat_tool_call in chat_message.tool_calls:
+        for chat_tool_call in chat_message.tool_calls[:1]:
             tool_call = ToolCall(
                 name=chat_tool_call.function.name, arguments=chat_tool_call.function.arguments, id=chat_tool_call.id
             )
@@ -173,87 +190,7 @@ class TranslateAgent(MultiStepAgent):
         memory_step.model_output = memory_step.model_output.rstrip("\n")
         memory_step.observations = (
             memory_step.observations.rstrip("\n") if memory_step.observations else memory_step.observations
-        )    
-
-    def _step_stream(self, memory_step: ActionStep) -> Union[None, Any]:
-        """
-        Perform one step in the ReAct framework: the agent thinks, acts, and observes the result.
-        Returns None if the step is not final.
-        """
-        memory_messages = self.write_memory_to_messages()
-        self.input_messages = memory_messages
-        """
-        Args:
-            chat_message (`ChatMessage`): Chat message containing tool calls from the model.
-            memory_step (`ActionStep)`: Memory ActionStep to update with results.
-
-        Yields:
-            `ToolCall | ToolOutput`: The tool call or tool output.
-        """
-        parallel_calls: dict[str, ToolCall] = {}
-        assert chat_message.tool_calls is not None
-        for chat_tool_call in chat_message.tool_calls:
-            tool_call = ToolCall(
-                name=chat_tool_call.function.name, arguments=chat_tool_call.function.arguments, id=chat_tool_call.id
-            )
-            yield tool_call
-            parallel_calls[tool_call.id] = tool_call
-
-        # Helper function to process a single tool call
-        def process_single_tool_call(tool_call: ToolCall) -> ToolOutput:
-            tool_name = tool_call.name
-            tool_arguments = tool_call.arguments or {}
-            self.logger.log(
-                Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),
-                level=LogLevel.INFO,
-            )
-            tool_call_result = self.execute_tool_call(tool_name, tool_arguments)
-            tool_call_result_type = type(tool_call_result)
-            observation = str(tool_call_result).strip()
-            self.logger.log(
-                f"Observations: {observation.replace('[', '|')}",  # escape potential rich-tag-like components
-                level=LogLevel.INFO,
-            )
-            is_final_answer = tool_name == "final_answer"
-
-            return ToolOutput(
-                id=tool_call.id,
-                output=tool_call_result,
-                is_final_answer=is_final_answer,
-                observation=observation,
-                tool_call=tool_call,
-            )
-
-        # Process tool calls in parallel
-        outputs = {}
-        if len(parallel_calls) == 1:
-            # If there's only one call, process it directly
-            tool_call = list(parallel_calls.values())[0]
-            tool_output = process_single_tool_call(tool_call)
-            outputs[tool_output.id] = tool_output
-            yield tool_output
-        else:
-            # If multiple tool calls, process them in parallel
-            with ThreadPoolExecutor(self.max_tool_threads) as executor:
-                futures = [
-                    executor.submit(process_single_tool_call, tool_call) for tool_call in parallel_calls.values()
-                ]
-                for future in as_completed(futures):
-                    tool_output = future.result()
-                    outputs[tool_output.id] = tool_output
-                    yield tool_output
-
-        memory_step.tool_calls = [parallel_calls[k] for k in sorted(parallel_calls.keys())]
-        memory_step.model_output = memory_step.model_output or ""
-        memory_step.observations = memory_step.observations or ""
-        for tool_output in [outputs[k] for k in sorted(outputs.keys())]:
-            message = f"Tool call {tool_output.id}: calling '{tool_output.tool_call.name}' with arguments: {tool_output.tool_call.arguments}\n"
-            memory_step.model_output += message
-            memory_step.observations += tool_output.observation + "\n"
-        memory_step.model_output = memory_step.model_output.rstrip("\n")
-        memory_step.observations = (
-            memory_step.observations.rstrip("\n") if memory_step.observations else memory_step.observations
-        )    
+        )
 
     def _step_stream(self, memory_step: ActionStep) -> Union[None, Any]:
         """
@@ -261,7 +198,6 @@ class TranslateAgent(MultiStepAgent):
         """
         memory_messages = self.write_memory_to_messages(summary_mode=True)
         input_messages = memory_messages
-
         # Add new steps in logs
         memory_step.model_input_messages = input_messages
 
@@ -282,7 +218,7 @@ class TranslateAgent(MultiStepAgent):
                         )
                         yield event
                 chat_message = agglomerate_stream_deltas(chat_message_stream_deltas)            
-            else:     
+            else:
                 chat_message: ChatMessage = self.model(
                     input_messages,
                     stop_sequences=["Observation:", "Calling tools:"],
@@ -310,7 +246,10 @@ class TranslateAgent(MultiStepAgent):
             try:
                 chat_message = self.model.parse_tool_calls(chat_message)
             except Exception as e:
-                raise AgentParsingError(f"Error while parsing tool call from model output: {e}", self.logger)
+                print("chat_message causing error: ", chat_message)
+                raise AgentParsingError(f"You are expected to always return tool_calls when required. \
+                                        You are not allowed to describe tool calls in natural language without calling them. \
+                                        If you describe a tool, you MUST also call it: {e}", self.logger)
         else:
             for tool_call in chat_message.tool_calls:
                 tool_call.function.arguments = parse_json_if_needed(tool_call.function.arguments)        
@@ -345,20 +284,82 @@ class TranslateAgent(MultiStepAgent):
         if result is not None:
             return result
         return None
+
+    def _substitute_state_variables(self, arguments: dict[str, str] | str) -> dict[str, Any] | str:
+        """Replace string values in arguments with their corresponding state values if they exist."""
+        if isinstance(arguments, dict):
+            return {
+                key: self.state.get(value, value) if isinstance(value, str) else value
+                for key, value in arguments.items()
+            }
+        return arguments    
     
     def execute_tool_call(self, tool_name: str, tool_arguments: Dict[str, Any]) -> Any:
-        if tool_name not in self.tools:
-            raise AgentToolExecutionError(f"Tool '{tool_name}' not found in agent tools.", self.logger)
-        
-        tool = self.tools[tool_name]
+        """
+        Execute a tool or managed agent with the provided arguments.
+
+        The arguments are replaced with the actual values from the state if they refer to state variables.
+
+        Args:
+            tool_name (`str`): Name of the tool or managed agent to execute.
+            arguments (dict[str, str] | str): Arguments passed to the tool call.
+        """
+        # Check if the tool exists
+        available_tools = {**self.tools, **self.managed_agents}
+        if tool_name not in available_tools:
+            raise AgentToolExecutionError(
+                f"Unknown tool {tool_name}, should be one of: {', '.join(available_tools)}.", self.logger
+            )
+
+        # Get the tool and substitute state variables in arguments
+        tool = available_tools[tool_name]
+        arguments = self._substitute_state_variables(tool_arguments)
+        is_managed_agent = tool_name in self.managed_agents
+
+        error_msg = validate_tool_arguments(tool, arguments)
+        if error_msg:
+            raise AgentToolCallError(error_msg, self.logger)
+
         try:
-            result = tool(**tool_arguments)
+            # Call tool with appropriate arguments
+            if isinstance(arguments, dict):
+                return tool(**arguments) if is_managed_agent else tool(**arguments, sanitize_inputs_outputs=True)
+            else:
+                return tool(arguments) if is_managed_agent else tool(arguments, sanitize_inputs_outputs=True)
+
         except Exception as e:
-            self.logger.log(f"Error executing tool '{tool_name}': {e}", level=LogLevel.ERROR)
-            raise AgentToolExecutionError(f"Error executing tool '{tool_name}': {e}", self.logger) from e
-        
-        return result    
+            # Handle execution errors
+            if is_managed_agent:
+                error_msg = (
+                    f"Error executing request to team member '{tool_name}' with arguments {str(arguments)}: {e}\n"
+                    "Please try again or request to another team member"
+                )
+            else:
+                error_msg = (
+                    f"Error executing tool '{tool_name}' with arguments {str(arguments)}: {type(e).__name__}: {e}\n"
+                    "Please try again or use another tool"
+                )
+            raise AgentToolExecutionError(error_msg, self.logger) from e        
+    
+
+class VectorAgent(TranslateAgent):
+    def __init__(
+        self, 
+        tools, 
+        model, 
+        prompt_templates = None, 
+        planning_interval = None, 
+        **kwargs
+    ):
+        super().__init__(
+            tools,
+            model, 
+            prompt_templates,
+            planning_interval,
+            **kwargs
+        )    
 
 __all__ = [
     "TranslateAgent",
+    "VectorAgent",
 ]
