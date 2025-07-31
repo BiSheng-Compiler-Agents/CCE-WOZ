@@ -205,7 +205,7 @@ class TranslateAgent(MultiStepAgent):
             if self.stream_outputs and hasattr(self.model, "generate_stream"):
                 output_stream = self.model.generate_stream(
                     input_messages,
-                    stop_sequences=["Observation:", "Calling tools:"],
+                    stop_sequences=["Observation:"],
                     tools_to_call_from=self.tools_and_managed_agents,
                 )
 
@@ -221,7 +221,7 @@ class TranslateAgent(MultiStepAgent):
             else:
                 chat_message: ChatMessage = self.model(
                     input_messages,
-                    stop_sequences=["Observation:", "Calling tools:"],
+                    stop_sequences=["Observation:"],
                     tools_to_call_from=self.tools_and_managed_agents,
                 )
                 if chat_message.content is None and chat_message.raw is not None:
@@ -246,10 +246,14 @@ class TranslateAgent(MultiStepAgent):
             try:
                 chat_message = self.model.parse_tool_calls(chat_message)
             except Exception as e:
-                print("chat_message causing error: ", chat_message)
-                raise AgentParsingError(f"You are expected to always return tool_calls when required. \
-                                        You are not allowed to describe tool calls in natural language without calling them. \
-                                        If you describe a tool, you MUST also call it: {e}", self.logger)
+                self.logger.log_markdown(
+                    content=f"chat_message causing error: {chat_message}",
+                    title="Output from LLM resulting parsing error:",
+                    level=LogLevel.ERROR,
+                )
+                raise AgentParsingError(f"If you need to call a tool, always wrap the JSON inside <tool_call>...</tool_call> tags. \
+                                        Do not use untagged JSON arrays or unstructured output like 'Calling tools:\n[...]', \
+                                        as they are harder to parse reliably. {e}", self.logger)
         else:
             for tool_call in chat_message.tool_calls:
                 tool_call.function.arguments = parse_json_if_needed(tool_call.function.arguments)        

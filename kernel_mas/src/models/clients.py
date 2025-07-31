@@ -114,10 +114,14 @@ class VLLMModelClient(Model):
                 raw=json.dumps(message),
             )
 
-        # ✅ Case 2: Embedded <tool_call>...</tool_call> inside string within a dict
+        # ✅ Case 2: Embedded <tool_call>...</tool_call> or 'Calling tools:' inside string within a dict
         if isinstance(message.content, dict) and isinstance(message.content.get("content"), str):
             content_str = message.content["content"]
-            match = re.search(r"<tool_call>(.*?)</tool_call>", content_str, flags=re.DOTALL)
+            if "<tool_call>" in content_str:
+                match = re.search(r"<tool_call>(.*?)</tool_call>", content_str, flags=re.DOTALL)
+            elif "Calling tools" in content_str:
+                match = re.search(r"Calling tools:\s*(\[([\s\S])*\])", content_str, flags=re.DOTALL)
+            
             if match:
                 content_str = match.group(1)
             tool_calls = []
@@ -244,10 +248,8 @@ class VLLMModelClient(Model):
             "guided_grammar": grammar if grammar else None,
             "guided_decoding_backend": "xgrammar"
         }
-        # print("Raw input for LLM: ", messages)
         out = requests.post(self.api_url, json=payload, timeout=600, headers={"Content-Type": "application/json"})
         output = out.content.decode("utf-8")
-        # print("raw output from API: ", output)
         # If 'final_answer' is called, return the raw string directly
         if tools_to_call_from and len(tools_to_call_from) == 1 and tools_to_call_from[0]['function']['name'] == "final_answer":
             return ChatMessage(
@@ -278,8 +280,8 @@ class VLLMModelClient(Model):
             content=output_text,
             raw={"out": output_text, "completion_kwargs": completion_kwargs},
             # token_usage=TokenUsage(
-            #     input_tokens=len(out[0].prompt_token_ids),
-            #     output_tokens=len(out[0].outputs[0].token_ids),
+            #     input_tokens=len(full_response['choices'][0].prompt_token_ids),
+            #     output_tokens=len(full_response['choices'][0].token_ids),
             # ),
         )
 
