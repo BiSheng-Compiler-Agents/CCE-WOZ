@@ -4,3 +4,6 @@ smolagents[litellm]
 transformers
 scp
 vllm
+langchain
+langchain-community
+rank_bm25 

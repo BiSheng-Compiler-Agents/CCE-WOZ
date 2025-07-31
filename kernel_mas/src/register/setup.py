@@ -8,7 +8,7 @@ from openinference.instrumentation.smolagents import SmolagentsInstrumentor
 from kernel_mas.src.agents import TranslateAgent, VectorAgent
 from smolagents import ToolCallingAgent, CodeAgent, LiteLLMModel
 from kernel_mas.src.models import VLLMModelClient
-from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool, CCECompileTool
+from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool, CCECompileTool, RetrieverTool
 from kernel_mas.src.checkers import is_compiled_correct
 import argparse
 from functools import partial, wraps
@@ -28,6 +28,7 @@ MODELS = {"VLLM": VLLMModelClient,
 TOOLS = {"FileSave": FileSaveTool,
          "FileLoad": FileLoadTool,
          "CCEC": CCECTool,
+         "Retrieval": RetrieverTool,
          "CCEC_KM": CCECompileTool}
 
 FINAL_ANSWER_CHECKS = {"is_compiled_correct": is_compiled_correct,
@@ -53,15 +54,14 @@ def register_agent(config: Dict, args: argparse.Namespace = None) -> Tuple[Any, 
     managed_agents = []
     managed_agent_configs = agent_params.pop("managed_agents")
     for managed_agent_config in managed_agent_configs:
-        managed, _ = register_agent(managed_agent_config)
+        managed, _ = register_agent(managed_agent_config, args)
         managed_agents += [managed]
 
+    # Register final answer checks
     final_answer_checks = []
-    # Do final answer check only for the core agent
-    if args is not None:
-        final_answer_checks_configs = agent_params.pop("final_answer_checks")
-        for final_answer_checks_config in final_answer_checks_configs:
-            final_answer_checks += [register_final_answer_check(final_answer_checks_config, args)]
+    final_answer_checks_configs = agent_params.pop("final_answer_checks")
+    for final_answer_checks_config in final_answer_checks_configs:
+        final_answer_checks += [register_final_answer_check(final_answer_checks_config, args)]
 
     # Register prompt
     prompt_file_name = agent_params.pop("prompt")
@@ -76,9 +76,6 @@ def register_agent(config: Dict, args: argparse.Namespace = None) -> Tuple[Any, 
                          f"Please select from the list of available agents:\n{AGENTS.keys()}"))
     agent_cls = AGENTS.get(agent_class)
     try:
-        # pop the 'final_answer_checks' value when registering managed agents
-        if args is None:
-            agent_params.pop("final_answer_checks")
         agent = agent_cls(tools=tools, model=model, managed_agents=managed_agents,
                         final_answer_checks=final_answer_checks, **(agent_params or {}), prompt_templates=prompt_templates)  
     except Exception as e:
