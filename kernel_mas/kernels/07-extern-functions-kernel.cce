@@ -1,0 +1,25 @@
+__attribute__((always_inline)) inline [aicore] float custom_asin(float x) {
+    const float pi = 3.141592653589793f;
+    if (x < -1.0f || x > 1.0f) return 0; // asin is only defined for x in [-1, 1]
+    float result = 0.0f;
+    float term = x;
+    float sign = 1.0f;
+    uint64_t i;
+    for (i = 1; i <= 21; i += 2) {
+        result += sign * term / i;
+        term *= x * x;
+        sign *= -1;
+    }
+    return result;
+}
+
+extern "C" __global__ [aicore] void asin_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE) {
+    uint64_t pid = block_idx;
+    uint64_t block_start = pid * BLOCK_SIZE;
+    uint64_t tid = block_start + (block_idx % BLOCK_SIZE);
+    if (tid < n_elements) {
+        float x = x_ptr[tid];
+        float y = custom_asin(x);
+        y_ptr[tid] = y;
+    }
+}

@@ -1,0 +1,81 @@
+extern "C" __global__ [aicore] void matmul_kernel(__gm__ float* a_ptr, __gm__ float* b_ptr, __gm__ float* c_ptr, uint64_t M, uint64_t N, uint64_t K, uint64_t stride_am, uint64_t stride_ak, uint64_t stride_bk, uint64_t stride_bn, uint64_t stride_cm, uint64_t stride_cn){
+    const uint64_t BLOCK_SIZE_M = 16;
+    const uint64_t BLOCK_SIZE_N = 16;
+    const uint64_t BLOCK_SIZE_K = 16;
+    const uint64_t GROUP_SIZE_M = 8;
+
+    uint64_t pid = block_idx;
+    uint64_t num_pid_m = (M + BLOCK_SIZE_M - 1) / BLOCK_SIZE_M;
+    uint64_t num_pid_n = (N + BLOCK_SIZE_N - 1) / BLOCK_SIZE_N;
+    uint64_t num_pid_in_group = GROUP_SIZE_M * num_pid_n;
+    uint64_t group_id = pid / num_pid_in_group;
+    uint64_t first_pid_m = group_id * GROUP_SIZE_M;
+    uint64_t group_size_m = (num_pid_m - first_pid_m < GROUP_SIZE_M) ? (num_pid_m - first_pid_m) : GROUP_SIZE_M;
+    uint64_t pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m);
+    uint64_t pid_n = (pid % num_pid_in_group) / group_size_m;
+
+    float a[BLOCK_SIZE_M][BLOCK_SIZE_K];
+    float b[BLOCK_SIZE_K][BLOCK_SIZE_N];
+    float accumulator[BLOCK_SIZE_M][BLOCK_SIZE_N] = {0};
+
+    for(uint64_t k = 0; k < ((K + BLOCK_SIZE_K - 1) / BLOCK_SIZE_K); k++){
+        uint64_t offs_am = pid_m * BLOCK_SIZE_M;
+        uint64_t offs_bn = pid_n * BLOCK_SIZE_N;
+        uint64_t offs_ak = k * BLOCK_SIZE_K;
+
+        for(uint64_t i = 0; i < BLOCK_SIZE_M; i++){
+            uint64_t a_offs_i = offs_am + i;
+            if(a_offs_i < M){
+                for(uint64_t j = 0; j < BLOCK_SIZE_K; j++){
+                    uint64_t a_idx = a_offs_i * stride_am + (offs_ak + j) * stride_ak;
+                    a[i][j] = a_ptr[a_idx];
+                }
+            } else {
+                for(uint64_t j = 0; j < BLOCK_SIZE_K; j++){
+                    a[i][j] = 0.0f;
+                }
+            }
+        }
+
+        for(uint64_t i = 0; i < BLOCK_SIZE_K; i++){
+            if(offs_ak + i < K){
+                for(uint64_t j = 0; j < BLOCK_SIZE_N; j++){
+                    uint64_t b_idx = (offs_ak + i) * stride_bk + (offs_bn + j) * stride_bn;
+                    b[i][j] = b_ptr[b_idx];
+                }
+            } else {
+                for(uint64_t j = 0; j < BLOCK_SIZE_N; j++){
+                    b[i][j] = 0.0f;
+                }
+            }
+        }
+
+        for(uint64_t i = 0; i < BLOCK_SIZE_M; i++){
+            if(offs_am + i < M){
+                for(uint64_t j = 0; j < BLOCK_SIZE_N; j++){
+                    float sum = accumulator[i][j];
+                    for(uint64_t l = 0; l < BLOCK_SIZE_K; l++){
+                        if(offs_ak + l < K){
+                            sum += a[i][l] * b[l][j];
+                        }
+                    }
+                    accumulator[i][j] = sum;
+                }
+            }
+        }
+    }
+
+    uint64_t offs_cm = pid_m * BLOCK_SIZE_M;
+    uint64_t offs_cn = pid_n * BLOCK_SIZE_N;
+    for(uint64_t i = 0; i < BLOCK_SIZE_M; i++){
+        uint64_t c_offs_i = offs_cm + i;
+        if(c_offs_i < M){
+            for(uint64_t j = 0; j < BLOCK_SIZE_N; j++){
+                uint64_t c_idx = c_offs_i * stride_cm + (offs_cn + j) * stride_cn;
+                if(c_idx < M * N){
+                    c_ptr[c_idx] = accumulator[i][j];
+                }
+            }
+        }
+    }
+}

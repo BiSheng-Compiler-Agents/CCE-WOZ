@@ -5,5 +5,4 @@
 **/logs/
 **/datasets/
 **/outputs/
-*.cce
 *.o
