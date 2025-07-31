@@ -3,3 +3,4 @@ smolagents[telemetry,toolkit]
 smolagents[litellm]
 transformers
 scp
+vllm

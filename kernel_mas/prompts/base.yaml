@@ -269,8 +269,9 @@ user_prompt: |-
     8. Don't worry about speed of the program.
     10. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
     11. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
-    12. Define scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
-    13. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
+    12. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
+    13. For float scalar variables, define them as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
+    14. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
     For example your kernel code should look like:
     extern "C" __global__ [aicore] kernel_name(input arguments){
         // kernel body
