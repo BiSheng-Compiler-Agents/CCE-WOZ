@@ -7,7 +7,7 @@ assert tail == "t-llm-compiler", "Please run the tool from t-llm-compiler direct
 import sys
 sys.path.insert(0, '.')
 
-from kernel_mas import OUTPUT_PATH, CONFIG_PATH
+from kernel_mas import OUTPUT_PATH, CONFIG_PATH, DATASET_PATH
 from argparse import ArgumentParser
 import os
 from kernel_mas.src.checkers import is_correct, is_compilable
@@ -17,11 +17,13 @@ import glob
 from tqdm import tqdm
 import logging
 import pandas as pd
+import shutil
+from pathlib import Path
 
 def main(args):
 
     # Configure root logger 
-    set_logger(dirname=os.path.join(args.experiment), name='log_test', level=logging.INFO)
+    set_logger(dirname=args.experiment, name='log_test', level=logging.INFO)
 
     # Read config file 
     with open(os.path.join(CONFIG_PATH, 'perf.json'), 'r') as f:
@@ -35,12 +37,20 @@ def main(args):
 
     # Get the performance of generated kernels in the args.experiment folder
     cce_path = os.path.join(OUTPUT_PATH, args.experiment)
+
+    # list all generated cce kernels in cce_path
     cce_files = glob.glob(os.path.join(cce_path, '**/*.cce'), recursive=True)
 
     perf_df = pd.DataFrame(columns=["Experiment", "Kernel", "Compiled", "Correct", "Performance"])
     for cce_file in tqdm(cce_files):
-        kernel_dir = os.path.dirname(cce_file)
+        kernel_dir = Path(cce_file).parent.relative_to(cce_path)
         logging.info(f"Testing kernel in directory: {kernel_dir}...")
+
+        # Copy kernel's metadata like host code and golden data to where it exists
+        output_dir = os.path.join(OUTPUT_PATH, args.experiment, kernel_dir)
+        shutil.copytree(os.path.join(DATASET_PATH, kernel_dir), output_dir, dirs_exist_ok=True)
+
+        # Check if kernel compiles and it is correct
         correct_status = False
         compiled_status = False
         execution_time = 0.0
