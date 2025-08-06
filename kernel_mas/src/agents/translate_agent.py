@@ -82,6 +82,9 @@ class TranslateAgent(MultiStepAgent):
         self.prompt_templates = prompt_templates
         self.max_tool_threads = kwargs.get("max_tool_threads", 1)
         kwargs.pop("max_tool_threads")
+        self.temperature = kwargs.get("temperature", 0.2)
+        if "temperature" in kwargs:
+            kwargs.pop("temperature")
 
         super().__init__(
             tools=tools,
@@ -140,6 +143,8 @@ class TranslateAgent(MultiStepAgent):
         def process_single_tool_call(tool_call: ToolCall) -> ToolOutput:
             tool_name = tool_call.name
             tool_arguments = tool_call.arguments or {}
+            if tool_name == "final_answer" and len(tool_arguments.keys()) != 1:
+                tool_arguments = {"answer": tool_arguments["content"]}
             self.logger.log(
                 Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),
                 level=LogLevel.INFO,
@@ -223,6 +228,7 @@ class TranslateAgent(MultiStepAgent):
                     input_messages,
                     stop_sequences=["Observation:"],
                     tools_to_call_from=self.tools_and_managed_agents,
+                    temperature=self.temperature,
                 )
                 if chat_message.content is None and chat_message.raw is not None:
                     log_content = str(chat_message.raw)

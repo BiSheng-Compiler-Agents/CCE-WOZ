@@ -51,33 +51,6 @@ class VLLMModelClient(Model):
         self.api_url = api_base
         self.kwargs = kwargs
 
-    @staticmethod
-    def return_1st_exist_key(possible_keys: list, json_object: Dict):
-        key = next((k for k in json_object.keys() if k in possible_keys), None)
-        return key
-
-    @staticmethod
-    def extract_first_json(output):
-        # logger.debug(f"output before extract_first_json: {output}")
-        start_index = output.index("{")  # Find 1st {
-        stack = []
-        end_index = start_index
-
-        for i in range(start_index, len(output)):
-            if output[i] == "{":
-                stack.append("{")  # push into stack
-            elif output[i] == "}":
-                stack.pop()  # pop
-                if not stack:  # when stack empty，parentheses match
-                    end_index = i
-                    break
-
-        if end_index > start_index:
-            # logger.debug(f"output after extract_first_json: {output[start_index : end_index + 1]}")
-            return output[start_index : end_index + 1]
-        else:
-            raise ValueError(f"No valid JSON object found in output! output:\n{output}")
-
     def parse_tool_calls(self, message: ChatMessage) -> dict:
 
         def safe_parse_json(obj_or_str):
@@ -249,6 +222,8 @@ class VLLMModelClient(Model):
             "guided_decoding_backend": "xgrammar"
         }
         out = requests.post(self.api_url, json=payload, timeout=600, headers={"Content-Type": "application/json"})
+        if out.status_code != 200:
+            raise Exception(f"Request failed with code {out.status_code}: {out.text}")        
         output = out.content.decode("utf-8")
         # If 'final_answer' is called, return the raw string directly
         if tools_to_call_from and len(tools_to_call_from) == 1 and tools_to_call_from[0]['function']['name'] == "final_answer":
@@ -271,7 +246,7 @@ class VLLMModelClient(Model):
             full_response = json.loads(output)
             output_text = full_response['choices'][0]['message']
         except Exception as e:
-            raise Exception("Model returned unexpected format!") from e
+            raise Exception(f"Model returned unexpected format: {output}") from e
 
         # self._last_input_token_count = len(out[0].prompt_token_ids)
         # self._last_output_token_count = len(out[0].outputs[0].token_ids)

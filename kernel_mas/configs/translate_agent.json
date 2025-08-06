@@ -12,6 +12,7 @@
         },
         "max_steps": 100,
         "max_tool_threads": 1,
+        "temperature": 0.2,
         "tools": [],
         "managed_agents": [
             {
@@ -61,6 +62,7 @@
                     },
                     "max_steps": 50,
                     "max_tool_threads": 1,
+                    "temperature": 0.2,
                     "managed_agents": [],
                     "tools": [],
                     "final_answer_checks": [],

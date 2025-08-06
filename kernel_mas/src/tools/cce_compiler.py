@@ -61,8 +61,8 @@ class CCECompileTool(Tool):
         if missing_keys:
             raise ValueError(f"Missing required environment variables: {missing_keys}")
 
-        self.ssh_user = os.environ["SSH_USER"]
-        self.ssh_host = os.environ["SSH_HOST"]
+        self.ssh_user = os.environ["SSH_USERNAME"]
+        self.ssh_host = os.environ["SSH_HOSTIP"]
         self.ssh_password = os.environ["SSH_PASSWORD"]
 
         self.remote_workdir = os.environ.get("REMOTE_WORKDIR", "~/tmp_compile_dir")
