@@ -256,15 +256,9 @@ managed_agent:
         8. Do NOT change function declarations, pointer declarations, or memory qualifiers (__gm__, __ubuf__, [aicore])
         9. Maintain all buffer size calculations and allocations as in the input code
         10. Preserve the original kernel semantics exactly—no behavioral changes allowed
-        11. Only return the following valid JSON format with no additional commentary:
-
-        {
-        "name": "tool_name",
-        "arguments": {
-            "argument1": "..."
-        }
-        }
-        12. Feel free to retrieve any kind of information necessary using `Retrieval` tool. 
+        11. Feel free to retrieve any kind of information necessary using `Retrieval` tool. 
+        12. The number of elements to process for each block should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors.
+        13. Always take ceiling of divisions for arguments in copy_gm_to_ubuf and copy_ubuf_to_gm functions, otherwise the kernel output will not be correct.
 
         This is the usage of `vlds`:
             - Instruction syntax: vlds(Vd, [Sn], Sm, #dist, #p)

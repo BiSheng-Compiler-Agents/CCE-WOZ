@@ -241,13 +241,13 @@ managed_agent:
         3. DO NOT include any header files.
         4. You can get each thread id using predefined macro block_idx.
         5. You can get number of threads using predfined macro block_num.
-        6. Assume inputs have float32 data type.
+        6. Assume input arrays have float32 data type.
         7. The target device architecture is DaVinci V300.
         8. Don't worry about speed of the program.
         10. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
         11. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
         12. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
-        13. For float scalar variables, define them as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
+        13. Define float scalar variables as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
         14. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
         15. You sould use the optimizer agent to optimize the performance of your translated code.  
         If you fail to follow any of the rules, the answer will be considered invalid.
