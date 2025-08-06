@@ -7,7 +7,7 @@ from phoenix.otel import register
 from openinference.instrumentation.smolagents import SmolagentsInstrumentor
 from kernel_mas.src.agents import TranslateAgent, VectorAgent
 from smolagents import ToolCallingAgent, CodeAgent, LiteLLMModel
-from kernel_mas.src.models import VLLMModelClient
+from kernel_mas.src.models import VLLMModelClient, LiteLLMModelv2
 from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool, CCECompileTool, RetrieverTool
 from kernel_mas.src.checkers import is_compiled_correct
 import argparse
@@ -24,7 +24,8 @@ AGENTS = {"ToolCalling": ToolCallingAgent,
           "Translate": TranslateAgent,
           "Vector": VectorAgent}
 MODELS = {"VLLM": VLLMModelClient,
-          "LiteLLM": LiteLLMModel}
+          "LiteLLM": LiteLLMModel,
+          "LiteLLMv2": LiteLLMModelv2}
 TOOLS = {"FileSave": FileSaveTool,
          "FileLoad": FileLoadTool,
          "CCEC": CCECTool,
