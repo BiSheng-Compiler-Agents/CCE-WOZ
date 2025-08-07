@@ -47,6 +47,17 @@
                                     "/usr/include/x86_64-linux-gnu/c++/12"]
                                 }
                             }
+                        },
+                        {
+                            "name": "Retriever Tool",
+                            "class": "Retrieval",
+                            "params": { 
+                                "doc_paths": [
+                                    "cce_kernels_db.jsonl"
+                                ],
+                                "split": false,
+                                "topk": 10
+                            }
                         }             
                     ],
                     "managed_agents": [],
@@ -76,7 +87,8 @@
                                     "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
                                     "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
                                 },
-                                "check_correctness": true
+                                "check_correctness": true,
+                                "agent": "translator"
                             }
                         }
                     ],
@@ -146,7 +158,8 @@
                                     "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
                                     "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
                                 },
-                                "check_correctness": true
+                                "check_correctness": true,
+                                "agent": "optimizer"
                             }
                         }
                     ],
@@ -182,7 +195,8 @@
                         "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
                         "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
                     },
-                    "check_correctness": true
+                    "check_correctness": true,
+                    "agent": null
                 }
             }
         ],

@@ -9,7 +9,7 @@ from typing import *
 from kernel_mas.src.utils import get_logger
 import json
 import os
-from kernel_mas import DOCUMENT_PATH
+from kernel_mas import DATABASE_PATH
 
 logger = get_logger(__name__)
 
@@ -36,13 +36,13 @@ class RetrieverTool(Tool):
             _, ext = os.path.splitext(doc_path)
             if ext != '.jsonl':
                 raise Exception(f'Documents file should be a jsonl file, but received file extension is: {ext}')            
-            with open(os.path.join(DOCUMENT_PATH, doc_path), 'r') as f:
+            with open(os.path.join(DATABASE_PATH, doc_path), 'r') as f:
                 docs = [json.loads(line) for line in f]
             all_docs.extend(docs)
 
         source_docs = [
             Document(page_content=doc["text"])
-            for doc in docs
+            for doc in all_docs
         ]
 
         if split:

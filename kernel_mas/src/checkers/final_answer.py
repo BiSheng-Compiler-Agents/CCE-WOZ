@@ -11,6 +11,7 @@ from pathlib import Path
 from kernel_mas import OUTPUT_PATH, DATASET_PATH
 import shutil
 from typing import *
+import time
 import re
 
 logger = get_logger(__name__, enable_console=True)
@@ -27,7 +28,7 @@ def is_compilable(cce_file: str, cce_flags: Dict) -> bool:
     
     return True
 
-def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
+def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
     logger.info("Checking correctness of final answer...")
 
     # Set up ssh client to the Davinci board
@@ -107,8 +108,8 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
         raise Exception(host_code_log)
 
     elapsed_time_str = re.findall("real\t(.*?)\n", error)[0]
-    minutes = elapsed_time_str.split('m')[0].strip()
-    seconds = elapsed_time_str.split('m')[1].split('s')[0].strip()
+    minutes = float(elapsed_time_str.split('m')[0].strip())
+    seconds = float(elapsed_time_str.split('m')[1].split('s')[0].strip())
     execution_time = 60 * minutes + seconds
 
     logger.info(host_code_log)
@@ -121,27 +122,48 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> bool:
 def is_compiled_correct(final_answer: str, agent_memory,
                         cce_flags: Dict, gpp_flags: Dict,
                         kernel_path: str, experiment: str,
-                        check_correctness: bool = True) -> bool:
+                        check_correctness: bool = True,
+                        agent: str = None) -> bool:
     logger.info("Checking compilation and correctness of final answer...")
     logger.info("Final answer provided by the agent:")
     logger.info(final_answer)
 
-    # Copy host code and golden data for the kernel into the outputs directory
-    kernel_dir = os.path.dirname(kernel_path)
     kernel_name = os.path.basename(kernel_path).split('.')[0]
+    kernel_dir = os.path.dirname(kernel_path)
     output_dir = os.path.join(OUTPUT_PATH, experiment, kernel_dir)
-    shutil.copytree(os.path.join(DATASET_PATH, kernel_dir), output_dir, dirs_exist_ok=True)
-    cce_file = os.path.join(output_dir, f'{kernel_name}.cce')
-    with open(cce_file, 'w') as f:
-        f.write(final_answer)
-    # Check if cce kernel code can be compiled
-    is_compilable(cce_file, cce_flags)
-    logger.info("Code is compiled!")
 
-    # Check if kernel code output is correct 
-    if check_correctness:
-        is_correct(output_dir, gpp_flags)
-        logger.info("Code is compiled and its output is correct!")
+    # Write final anaswer (cce kernel) to the output directory
+    cce_file_output = os.path.join(output_dir, f'{kernel_name}.cce')
+    os.makedirs(output_dir, exist_ok=True)
+    with open(cce_file_output, 'w') as f:
+        f.write(final_answer)
+
+    # Copy host code and golden data for the kernel into the temp directory
+    temp_path = os.path.join(Path(__file__).parent.parent.parent, 'temp')
+    os.makedirs(temp_path, exist_ok=True)
+    shutil.copytree(os.path.join(DATASET_PATH, kernel_dir), temp_path, dirs_exist_ok=True)
+    shutil.copy(cce_file_output, temp_path)
+    cce_file_temp = os.path.join(temp_path, os.path.basename(cce_file_output))
+    try:
+        # Check if cce kernel code can be compiled
+        is_compilable(cce_file_temp, cce_flags)
+        logger.info("Code is compiled!")
+
+        # Check if kernel code output is correct 
+        if check_correctness:
+            is_correct(temp_path, gpp_flags)
+            logger.info("Code is compiled and its output is correct!")
+    except Exception as e:
+        raise Exception(e)
+    finally:
+        # clean up temp directory
+        shutil.rmtree(temp_path)
+
+    # Write agent's response to the output directroy if checks pass (for RAG database)
+    if agent:
+        cce_file = os.path.join(output_dir, f'{kernel_name}_{agent}.cce')
+        with open(cce_file, 'w') as f:
+            f.write(final_answer)
 
     logger.info("Checking compilation and correctness of final answer successfully completed.")
 

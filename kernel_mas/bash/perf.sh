@@ -14,8 +14,12 @@ while true; do
     fi
     experiments+=("$experiment")
 done
+start=10000 
+step=10000 
+stop=50000
+size=$(seq $start $step $stop)
 for exp in ${experiments[@]}; do
-    python kernel_mas/flow/run_perf.py --experiment $exp
+    python kernel_mas/flow/run_perf.py --experiment $exp --dataset-size $size
 done
 all_df=kernel_mas/outputs/perf_df_all.csv
 for i in ${!experiments[@]}; do
