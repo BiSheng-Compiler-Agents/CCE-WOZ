@@ -20,6 +20,7 @@ import pandas as pd
 import shutil
 from pathlib import Path
 import subprocess
+import numpy as np
 
 def main(args):
 
@@ -42,7 +43,10 @@ def main(args):
     unwanted = config["unwanted"]
     filtered_cce_files = [f for f in cce_files if not any(u in os.path.basename(f) for u in unwanted)]
 
-    perf_df = pd.DataFrame(columns=["Experiment", "Size", "Kernel", "Compiled", "Correct", "Performance"])
+    columns = ["Experiment", "Size", "Kernel", "Compiled", "Correct"]
+    columns += [f"runtime_{i}" for i in range(args.num_runs)]
+    columns += ["runtime average", "runtime std"] 
+    perf_df = pd.DataFrame(columns=columns)
     for cce_file in tqdm(filtered_cce_files):
         for size in args.dataset_size:
             kernel_dir = Path(cce_file).parent.relative_to(cce_path)
@@ -72,16 +76,19 @@ def main(args):
             # Check if kernel compiles and it is correct
             correct_status = False
             compiled_status = False
-            execution_time = 0.0
+            run_times = [0.0] * args.num_runs
+            avg_run_time = 0.0
+            std_run_time = 0.0
             try:
                 is_compilable(temp_cce_dir, config["cce_flags"])
                 compiled_status = True
                 # must be called after is_compilable or the compiled binary of CCE kernel will not be there
                 total_execution_time = 0
-                for _ in range(5):
+                for i in range(args.num_runs):
                     _, execution_time = is_correct(temp_path, config["gpp_flags"])
-                    total_execution_time += execution_time
-                avg_execution_time = total_execution_time / 5
+                    run_times[i] = execution_time
+                avg_run_time = np.array(run_times).mean()
+                std_run_time = np.array(run_times).std()
                 correct_status = True
             except Exception as e:
                 logger.error(e)
@@ -89,14 +96,18 @@ def main(args):
                 # clean up temp directory
                 shutil.rmtree(temp_path)
 
-            row = pd.DataFrame({
-                "Experiment": [args.experiment],
-                "Size": [size],
-                "Kernel": [cce_file],
-                "Compiled": [compiled_status],
-                "Correct": [correct_status],
-                "Performance": [avg_execution_time]
-            })
+            row_elements = [
+                args.experiment,
+                size,
+                cce_file,
+                compiled_status,
+                correct_status,
+                *[run_times[i] for i in range(args.num_runs)],
+                avg_run_time,
+                std_run_time
+                ]
+            row = pd.DataFrame([row_elements], columns=columns)
+
             perf_df = pd.concat([perf_df, row], ignore_index=True)
             logger.info(f"Testing kernel {cce_file} with dataset size {size} successfully completed.")
 
@@ -106,5 +117,6 @@ if __name__ == "__main__":
     parser = ArgumentParser(description='Multi-Agent System CCE Kernel Test')
     parser.add_argument('--experiment', required=True, type=str, help="Name of the experiment.")
     parser.add_argument('--dataset-size', required=True, nargs="+", type=int, help="Size of the inputs for kernels.")
+    parser.add_argument('--num-runs', type=int, default=5, help="Number of runs per kernel per dataset size to average performance.")
     args = parser.parse_args()
     main(args)

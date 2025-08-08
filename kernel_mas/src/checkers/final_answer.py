@@ -78,7 +78,7 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
     gpp_command = ' '.join(gpp_command)
 
     bash_path = os.path.join(os.environ['CANN_PATH'], 'latest/bin/setenv.bash')
-    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && time ./a.out'
+    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && ./a.out'
     logger.info("Executing command in the Davinci board...")
     logger.info("Content of the command:")
     logger.info(command)
@@ -107,11 +107,8 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
         logger.error(host_code_log)
         raise Exception(host_code_log)
 
-    elapsed_time_str = re.findall("real\t(.*?)\n", error)[0]
-    minutes = float(elapsed_time_str.split('m')[0].strip())
-    seconds = float(elapsed_time_str.split('m')[1].split('s')[0].strip())
-    execution_time = 60 * minutes + seconds
-
+    execution_time_str = re.findall("Elapsed time: (.*?) seconds", host_code_log)[0]
+    execution_time = float(execution_time_str)
     logger.info(host_code_log)
     logger.info("Checking correctness of final answer successfully completed.")
 
