@@ -1,0 +1,318 @@
+
+#ifndef EPSILON
+#define EPSILON 1e-5
+#endif
+
+#ifndef NUMSAMPLES
+#define NUMSAMPLES 32000
+#endif
+
+#ifndef DT
+#define DT float
+#endif
+
+#ifndef DVT
+#define DVT vector_f32
+#endif
+
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
+
+#define UBSIZE (256*1024)
+#define ALWAYSINLINE __attribute__((always_inline))
+
+template<typename T, typename VT, uint32_t VL_t>
+ALWAYSINLINE inline [aicore] void V300_rmsnorm_impl_generic(
+    __ubuf__ T* __restrict__ input,
+    __ubuf__ T* __restrict__ weight,
+    __ubuf__ T* __restrict__ output,
+    uint32_t last_dim_size)
+{
+    T lastdim_r = (T)(1.0f/last_dim_size);
+    __ubuf__ T* in = input;
+    __ubuf__ T* wt = weight;
+    __ubuf__ T* out = output;
+
+    uint16_t inner_loopcount = (last_dim_size+VL_t-1)/VL_t;
+    __VEC_SCOPE__{
+        vector_bool preg_1   = pset_b32(PAT_VL1);
+        vector_bool preg_all = pset_b32(PAT_ALL);
+        
+        VT vreg_sum;
+        vbr(vreg_sum, 0.0);
+        uint32_t sreg_inner_base = last_dim_size;
+
+        for (uint16_t j = 0; j < inner_loopcount; ++j)
+        {
+            vector_bool preg;
+            VT vreg_x;
+            VT vreg_xq;
+            preg = plt_b32(sreg_inner_base, POST_UPDATE);
+            vlds(vreg_x, input, j*VL_t, NORM);
+            vmul(vreg_xq, vreg_x, vreg_x, preg, MODE_ZEROING);
+            vadd(vreg_sum, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
+        }
+      
+        vcadd(vreg_sum, vreg_sum, preg_all, MODE_ZEROING);
+        VT vreg_mean;
+        VT vreg_mean2;
+        VT vreg_rms;
+        VT vreg_rms_full;
+        vmuls(vreg_mean, vreg_sum, lastdim_r, preg_1, MODE_ZEROING); // multiply by 1/lastdim
+        vadds(vreg_mean2, vreg_mean, EPSILON, preg_1, MODE_ZEROING);
+        vsqrt(vreg_rms, vreg_mean2, preg_1, MODE_ZEROING);
+        vdup(vreg_rms_full, vreg_rms, preg_all, POS_LOWEST, MODE_ZEROING);
+        sreg_inner_base = last_dim_size;
+      
+        for (uint16_t j = 0; j < inner_loopcount; ++j)
+        {
+            vector_bool preg;
+            VT vreg_x;
+            VT vreg_norm;
+            VT vreg_wt;
+            preg = plt_b32(sreg_inner_base, POST_UPDATE);
+            
+            vlds(vreg_x, input, j*VL_t, NORM);
+            vlds(vreg_wt, weight, j*VL_t, NORM);
+            vdiv(vreg_norm, vreg_x, vreg_rms_full, preg, MODE_ZEROING);
+            vmul(vreg_norm, vreg_norm, vreg_wt, preg, MODE_ZEROING);
+            vsts(vreg_norm, output, j*VL_t, NORM_B32, preg);
+        }
+    }
+}
+
+// Step_size should always be a multiple of 32
+template<typename T, typename VT, uint32_t VL_t>
+ALWAYSINLINE inline [aicore] void matmul_impl_32(
+    __ubuf__ T* __restrict__ input,
+    __ubuf__ T* __restrict__ weight,
+    __ubuf__ T* __restrict__ output,
+    uint16_t step_size, 
+    uint16_t offset,
+    uint32_t last_dim_size)
+{
+    uint8_t out = (offset*32);
+
+    uint16_t inner_loopcount = (last_dim_size+VL_t-1)/VL_t;
+    uint16_t remainder = (last_dim_size+VL_t-1)%VL_t;    
+
+    __VEC_SCOPE__
+    {   
+        vector_bool preg_1   = pset_b32(PAT_VL1);
+        vector_bool preg_all = pset_b32(PAT_ALL);
+
+        vector_bool preg_32   = pset_b32(PAT_VL32);
+        vector_bool preg_64   = pset_b32(PAT_H);
+        
+        VT vreg_sum; // SUM
+        VT vreg_wt; // Weight
+        VT vreg_x; //Input
+        VT vreg_xq; // Intermediate Multiplication result
+        VT vreg_tmp; // Intermediate VCADD Result
+        VT vreg_final; // Sum Added Result
+        VT vreg_int;
+
+        VT vreg_dn1; // Sum Added Result
+        VT vreg_dn2;
+        
+        uint32_t sreg_inner_base = last_dim_size;
+
+        vector_bool preg;
+        preg = plt_b32(sreg_inner_base, POST_UPDATE);
+        
+        vbr(vreg_dn1, 0.0);
+        vbr(vreg_dn2, 0.0);
+
+        for (uint16_t row = 0; row < step_size; row++)
+        {
+            vbr(vreg_sum, 0.0);
+            vbr(vreg_int, 0.0);
+            vbr(vreg_final, 0.0);
+
+            for (uint16_t j = 0; j < (uint16_t)(inner_loopcount-1); ++j) //4.5 -> 5 32
+            {
+                vlds(vreg_x, input, j*VL_t, NORM);
+                vlds(vreg_wt, weight, (row * last_dim_size) + (j*VL_t), NORM);
+                vmul(vreg_xq, vreg_x, vreg_wt, preg, MODE_ZEROING);
+                vadd(vreg_int, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
+                vcadd(vreg_int, vreg_int, preg_all, MODE_ZEROING);
+                vadd(vreg_final, vreg_final, vreg_int, preg_1, MODE_ZEROING);
+            }
+
+            // remainder calculation (assumed not to be whole number division precisely 32bytes left)
+            vlds(vreg_x, input, (inner_loopcount-1)*VL_t, NORM);
+            vlds(vreg_wt, weight, (row * last_dim_size) + ((inner_loopcount-1)*VL_t), NORM);
+            vmul(vreg_xq, vreg_wt, vreg_x, preg, MODE_ZEROING);
+            vadd(vreg_int, vreg_sum, vreg_xq, preg_32, MODE_ZEROING);
+            vcadd(vreg_tmp, vreg_int, preg, MODE_ZEROING);
+            vadd(vreg_final, vreg_final, vreg_tmp, preg_1, MODE_ZEROING);
+
+            vslide(vreg_dn1, vreg_dn1, vreg_final, 1);
+            
+            // vsts(vreg_final, output + out, 0, NORM_B32, preg_1);
+            if (row>1 && (row+1)%32 ==0)
+            {
+                vslide(vreg_dn2, vreg_dn1, vreg_dn2, 32);
+                vsts(vreg_dn2, output + out, 0, NORM_B32, preg_32);
+                out = out + 32;
+                vbr(vreg_dn1, 0.0);
+                vbr(vreg_dn2, 0.0);
+            }
+        }
+    }
+
+}
+
+
+// Step_size should always be a multiple of 64
+template<typename T, typename VT, uint32_t VL_t>
+ALWAYSINLINE inline [aicore] void matmul_impl_64(
+    __ubuf__ T* __restrict__ input,
+    __ubuf__ T* __restrict__ weight,
+    __ubuf__ T* __restrict__ output,
+    uint16_t step_size, 
+    uint16_t offset,
+    uint32_t last_dim_size)
+{
+    uint8_t out = (offset*32);
+
+    uint16_t inner_loopcount = (last_dim_size+VL_t-1)/VL_t;
+    uint16_t remainder = (last_dim_size+VL_t-1)%VL_t;    
+
+    __VEC_SCOPE__
+    {   
+        vector_bool preg_1   = pset_b32(PAT_VL1);
+        vector_bool preg_all = pset_b32(PAT_ALL);
+
+        vector_bool preg_32   = pset_b32(PAT_VL32);
+        vector_bool preg_64   = pset_b32(PAT_H);
+        
+        VT vreg_sum; // SUM
+        VT vreg_wt; // Weight
+        VT vreg_x; //Input
+        VT vreg_xq; // Intermediate Multiplication result
+        VT vreg_tmp; // Intermediate VCADD Result
+        VT vreg_final; // Sum Added Result
+        VT vreg_int;
+
+        VT vreg_dn1; // Sum Added Result
+        VT vreg_dn2;
+        
+        uint32_t sreg_inner_base = last_dim_size;
+
+        vector_bool preg;
+        preg = plt_b32(sreg_inner_base, POST_UPDATE);
+        
+        vbr(vreg_dn1, 0.0);
+        vbr(vreg_dn2, 0.0);
+
+        for (uint16_t row = 0; row < step_size; row++)
+        {
+            vbr(vreg_sum, 0.0);
+            vbr(vreg_int, 0.0);
+            vbr(vreg_final, 0.0);
+
+            for (uint16_t j = 0; j < (uint16_t)(inner_loopcount); ++j) //4.5 -> 5 32
+            {
+                vlds(vreg_x, input, j*VL_t, NORM);
+                vlds(vreg_wt, weight, (row * last_dim_size) + (j*VL_t), NORM);
+                vmul(vreg_xq, vreg_x, vreg_wt, preg, MODE_ZEROING);
+                vadd(vreg_int, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
+                vcadd(vreg_int, vreg_int, preg_all, MODE_ZEROING);
+                vadd(vreg_final, vreg_final, vreg_int, preg_1, MODE_ZEROING);
+            }
+
+            vslide(vreg_dn1, vreg_dn1, vreg_final, 1);
+            
+            // vsts(vreg_final, output + out, 0, NORM_B32, preg_1);
+            if (row>1 && (row+1)%32 ==0)
+            {
+                vslide(vreg_dn2, vreg_dn1, vreg_dn2, 32);
+                vsts(vreg_dn2, output + out, 0, NORM_B32, preg_32);
+                out = out + 32;
+                vbr(vreg_dn1, 0.0);
+                vbr(vreg_dn2, 0.0);
+            }
+        }
+    }
+
+}
+
+
+template<typename T, typename VT, uint32_t VL_t>
+ALWAYSINLINE [aicore] void V300_rmsnorm_kernel_impl(
+    __gm__ DT* __restrict__ rms_input,
+    __gm__ DT* __restrict__ rms_weight,
+    __gm__ DT* __restrict__ s_weight,
+    __gm__ DT* __restrict__ rms_output,
+    __gm__ DT* __restrict__ s_output,
+    uint32_t last_dim_size) 
+{
+    set_atomic_none();
+
+    // Allocate OUTPUT Space
+    __ubuf__ T* rms_out  = (__ubuf__  T *)get_imm(0);
+    __ubuf__ T* s_out  = (__ubuf__  T *)get_imm(last_dim_size * sizeof(T));
+
+    // Allocate RMS INPUT Space
+    __ubuf__ T* rms_inp  = (__ubuf__  T *)get_imm(NUMSAMPLES * sizeof(T));
+    __ubuf__ T* rms_wt  = (__ubuf__  T *)get_imm((NUMSAMPLES + last_dim_size) * sizeof(T));
+    __ubuf__ T* s_wt  = (__ubuf__  T *)get_imm((NUMSAMPLES + (2 * last_dim_size)) * sizeof(T));
+
+    uint32_t step_size = 32;
+    uint32_t total_size = NUMSAMPLES;
+    uint32_t iterations = (total_size + step_size -1)/step_size;
+
+    copy_gm_to_ubuf(rms_inp, rms_input, 0, 1, (last_dim_size * sizeof(T))/32, 0, 0);
+    copy_gm_to_ubuf(rms_wt, rms_weight, 0, 1, (last_dim_size * sizeof(T))/32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    V300_rmsnorm_impl_generic<T,VT,VL_T>(rms_inp, rms_wt, rms_out, last_dim_size);
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+
+    copy_ubuf_to_gm(rms_output, rms_out, 0, 1, (last_dim_size * sizeof(T))/32, 0, 0);
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    
+    for (uint32_t offset = 0; offset < iterations; offset++)
+    {
+        // (offset * step_size * last_dim_size * sizeof(T))
+        copy_gm_to_ubuf(s_wt, s_weight + (offset * step_size * last_dim_size), 0, 1, (min(step_size, total_size) * last_dim_size * sizeof(T))/32, 0, 0); //copy step_size amount of values at a time
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        
+        // call matrix multiplication
+        if (last_dim_size % 64 ==0)
+        {
+            matmul_impl_64<T,VT,VL_T>(rms_out, s_wt, s_out, min(step_size, total_size), (offset*step_size), last_dim_size);    
+        }
+        else
+        {
+            matmul_impl_32<T,VT,VL_T>(rms_out, s_wt, s_out, min(step_size, total_size), (offset*step_size), last_dim_size);
+        }
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+
+        total_size -= step_size;
+
+        copy_ubuf_to_gm(s_output + (offset*step_size), s_out, 0, 1, (step_size * sizeof(T))/32, 0, 0);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    }
+}
+
+extern "C" __global__ [aicore] void V300_rmsnorm_logits_kernel(
+    __gm__ DT* __restrict__ rms_input,
+    __gm__ DT* __restrict__ rms_weight,
+    __gm__ DT* __restrict__ s_weight,
+    __gm__ DT* __restrict__ rms_output,
+    __gm__ DT* __restrict__ s_output,
+    uint32_t last_dim_size)
+{
+    V300_rmsnorm_kernel_impl<DT, DVT, VL_T>(rms_input,rms_weight, s_weight, rms_output, s_output, last_dim_size);
+}

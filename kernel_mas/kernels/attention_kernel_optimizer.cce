@@ -1,0 +1,173 @@
+#define UBSIZE (256*1024)
+#define ALWAYSINLINE __attribute__((always_inline))
+#include <cstdint>
+
+template<typename T, typename VT, uint16_t VL_t, uint16_t NUM_HEADS, uint16_t HEAD_SIZE>
+ALWAYSINLINE inline [aicore] void flash_attention_impl(
+  __gm__ T* __restrict__ q,
+  __gm__ T* __restrict__ k,
+  __gm__ T* __restrict__ v,
+  __gm__ T* __restrict__ o,
+  uint16_t seq_len//,
+  //__gm__ T* __restrict__ dbg_attnbuf1,
+  //__gm__ T* __restrict__ dbg_attnbuf2,
+  //__gm__ T* __restrict__ dbg_attnbuf3,
+  //__gm__ T* __restrict__ dbg_softmax_max_sum
+) {
+  /*
+  float (*Q_PTR)[n_heads][head_size] = Q_GM_PTR;
+  float (*K_PTR)[n_heads][seq_len][head_size] = K_GM_PTR;
+  float (*V_PTR)[n_heads][seq_len][head_size] = V_GM_PTR;
+  float (*O_PTR)[n_heads][head_size] = O_GM_PTR;
+  */
+  // current implementation:
+  // slice along head dimension
+  // assume that everything for one head fits into UBUF (true for NUM_HEADS=6,HEAD_SIZE=48,seq_len<=256)
+  static_assert(HEAD_SIZE*sizeof(T)%32 == 0, "Cannot copy last dimension contiguously");
+  static_assert(HEAD_SIZE <= VL_t, "Cannot load last dimension in one vector reg");
+  static_assert(sizeof(T) == 4, "TODO support non-float types");
+  constexpr uint32_t UBUF_ALIGN = 32;
+  constexpr uint32_t HEAD_SIZE_ALIGNED = (HEAD_SIZE*sizeof(T)+UBUF_ALIGN-1)-(HEAD_SIZE*sizeof(T)+UBUF_ALIGN-1)%UBUF_ALIGN;
+  uint32_t KV_HEAD_SIZE_ALIGNED = HEAD_SIZE_ALIGNED*seq_len;
+  uint32_t SEQLEN_ALIGN = (seq_len*sizeof(T)+UBUF_ALIGN-1)-(seq_len*sizeof(T)+UBUF_ALIGN-1)%UBUF_ALIGN;
+  __ubuf__ T* u_k = (__ubuf__ T*) get_imm(0);
+  __ubuf__ T* u_v = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED);
+  __ubuf__ T* u_q = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2);
+  __ubuf__ T* u_o = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2 + HEAD_SIZE_ALIGNED);
+  __ubuf__ T* u_attnbuf = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2 + HEAD_SIZE_ALIGNED*2);
+  //__ubuf__ T* u_attnbuf_dbg1 = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2 + HEAD_SIZE_ALIGNED*2 + SEQLEN_ALIGN);
+  //__ubuf__ T* u_attnbuf_dbg3 = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2 + HEAD_SIZE_ALIGNED*2 + SEQLEN_ALIGN*2);
+  //__ubuf__ T* u_softmax_max_sum_dbg = (__ubuf__ T*) get_imm(KV_HEAD_SIZE_ALIGNED*2 + HEAD_SIZE_ALIGNED*2 + SEQLEN_ALIGN*3);
+  uint16_t n_h = NUM_HEADS;
+  set_atomic_none();
+  T num_head_v = (T)(1.0) * HEAD_SIZE;
+  for (uint16_t h = 0; h < n_h; ++h) {
+    __gm__ T* q_h = q + h * HEAD_SIZE;
+    __gm__ T* o_h = o + h * HEAD_SIZE;
+    __gm__ T* k_h = k + h * HEAD_SIZE * seq_len;
+    __gm__ T* v_h = v + h * HEAD_SIZE * seq_len;
+    //__gm__ T* dbg_h_attnbuf1 = dbg_attnbuf1 + h * SEQLEN_ALIGN / sizeof(T);
+    //__gm__ T* dbg_h_attnbuf2 = dbg_attnbuf2 + h * SEQLEN_ALIGN / sizeof(T);
+    //__gm__ T* dbg_h_attnbuf3 = dbg_attnbuf3 + h * SEQLEN_ALIGN / sizeof(T);
+    //__gm__ T* dbg_h_softmax_max_sum = dbg_softmax_max_sum + h * UBUF_ALIGN / sizeof(T);
+    copy_gm_to_ubuf(u_q, q_h, 0, 1, HEAD_SIZE_ALIGNED/32, 0, 0);
+    copy_gm_to_ubuf(u_k, k_h, 0, 1, KV_HEAD_SIZE_ALIGNED/32, 0, 0);
+    copy_gm_to_ubuf(u_v, v_h, 0, 1, KV_HEAD_SIZE_ALIGNED/32, 0, 0);
+    pipe_barrier(PIPE_ALL);
+    uint32_t head_size = HEAD_SIZE;
+    uint32_t seq_len_copy = seq_len;
+    uint16_t num_outer = (seq_len + VL_t - 1) / VL_t + 1;
+    __VEC_SCOPE__ {
+      vector_bool preg_1 = pset_b32(PAT_VL1);
+      vector_bool preg_head = plt_b32(head_size, POST_UPDATE);
+      vector_bool preg_all = pset_b32(PAT_ALL);
+      VT vreg_headsize;
+      VT vreg_headsize_sqrt;
+      VT vreg_scale_inv;
+      VT vreg_q;
+      VT vreg_max;
+      vlds(vreg_q, u_q, 0, NORM);
+      vdup(vreg_headsize, num_head_v, preg_1, MODE_ZEROING);
+      vsqrt(vreg_headsize_sqrt, vreg_headsize, preg_1, MODE_ZEROING);
+      vdup(vreg_scale_inv, vreg_headsize_sqrt, preg_head, POS_LOWEST, MODE_ZEROING);
+      vdup(vreg_max, -3.40282347E+38, preg_1, MODE_ZEROING); // -3.40282347E+38
+      for (uint16_t pos = 0; pos < seq_len; ++pos) {
+        VT vreg_k;
+        VT vreg_dotprod;
+        VT vreg_sum;
+        VT vreg_score;
+        vector_u32 vreg_storeindex;
+        vlds(vreg_k, u_k, HEAD_SIZE_ALIGNED/sizeof(T)*pos, NORM);
+        vmul(vreg_dotprod, vreg_q, vreg_k, preg_head, MODE_ZEROING);
+        vcadd(vreg_sum, vreg_dotprod, preg_head, MODE_ZEROING);
+        vdiv(vreg_score, vreg_sum, vreg_scale_inv, preg_1, MODE_ZEROING);
+
+        //u_attnbuf[pos] = vreg_score[0];
+        vdup(vreg_storeindex, pos, preg_1, MODE_ZEROING);
+        vscatter(vreg_score, u_attnbuf, vreg_storeindex, preg_1);
+        //vscatter(vreg_score, u_attnbuf_dbg1, vreg_storeindex, preg_1);
+
+        //vmax
+        //vreg_max = vreg_score;
+        vmax(vreg_max, vreg_max, vreg_score, preg_1, MODE_ZEROING);
+      }
+      vdup(vreg_max, vreg_max, preg_all, POS_LOWEST, MODE_ZEROING);
+      // debug: write vreg_max[0] to u_softmax_max_sum_dbg[0]
+      //vsts(vreg_max, u_softmax_max_sum_dbg, 0, NORM_B32, preg_1);
+      mem_bar(VST_VLD);
+      VT vreg_softmax_div;
+      vbr(vreg_softmax_div, 0.0);
+      for (uint16_t outer = 0; outer < num_outer; ++outer) {
+        vector_bool preg_seq = plt_b32(seq_len_copy, POST_UPDATE);
+        VT vreg_score;
+        VT vreg_diff;
+        VT vreg_val;
+        vlds(vreg_score, u_attnbuf, outer*VL_t, NORM);
+        vsub(vreg_diff, vreg_score, vreg_max, preg_seq, MODE_ZEROING);
+        vexp(vreg_val, vreg_diff, preg_seq, MODE_ZEROING);
+        vsts(vreg_val, u_attnbuf, outer*VL_t, NORM_B32, preg_seq);
+        vadd(vreg_softmax_div, vreg_softmax_div, vreg_val, preg_all, MODE_ZEROING);
+      }
+      vcadd(vreg_softmax_div, vreg_softmax_div, preg_all, MODE_ZEROING);
+      vdup(vreg_softmax_div, vreg_softmax_div, preg_all, POS_LOWEST, MODE_ZEROING);
+      mem_bar(VST_VLD);
+      // debug: write vreg_softmax_div[0] to u_softmax_max_sum_dbg[1]
+      /*{
+        vector_u32 vreg_storeindex;
+        vdup(vreg_storeindex, 1, preg_1, MODE_ZEROING);
+        vscatter(vreg_softmax_div, u_softmax_max_sum_dbg, vreg_storeindex, preg_1);
+      }*/
+      seq_len_copy = seq_len;
+      VT vreg_result;
+      vbr(vreg_result, 0.0);
+      for (uint16_t outer = 0; outer < num_outer; ++outer) {
+        uint16_t seq_len_copy_beforereduc = seq_len_copy;
+        vector_bool preg_seq = plt_b32(seq_len_copy, POST_UPDATE);
+        uint16_t num_inner = seq_len_copy_beforereduc - seq_len_copy;
+        VT vreg_score;
+        VT vreg_softmax_val;
+        vlds(vreg_score, u_attnbuf, outer*VL_t, NORM);
+        vdiv(vreg_softmax_val, vreg_score, vreg_softmax_div, preg_seq, MODE_ZEROING);
+        //vsts(vreg_softmax_val, u_attnbuf_dbg3, outer*VL_t, NORM_B32, preg_seq);
+        for (uint16_t inner = 0; inner < num_inner; ++inner) {
+          VT vreg_slided;
+          VT vreg_mulv;
+          VT vreg_v;
+          VT vreg_partialsum;
+          vlds(vreg_v, u_v, HEAD_SIZE*(VL_t * outer + inner), NORM);
+          vslide(vreg_slided, vreg_softmax_val, vreg_softmax_val, inner);
+          vdup(vreg_mulv, vreg_slided, preg_all, POS_LOWEST, MODE_ZEROING);
+          vmul(vreg_partialsum, vreg_mulv, vreg_v, preg_head, MODE_ZEROING);
+          vadd(vreg_result, vreg_result, vreg_partialsum, preg_head, MODE_ZEROING);
+        }
+      }
+      vsts(vreg_result, u_o, 0, NORM_B32, preg_head);
+    }
+    pipe_barrier(PIPE_ALL);
+    copy_ubuf_to_gm(o_h, u_o, 0, 1, HEAD_SIZE_ALIGNED/32, 0, 0);
+    //copy_ubuf_to_gm(dbg_h_attnbuf1, u_attnbuf_dbg1, 0, 1, SEQLEN_ALIGN/32, 0, 0);
+    //copy_ubuf_to_gm(dbg_h_attnbuf2, u_attnbuf,      0, 1, SEQLEN_ALIGN/32, 0, 0);
+    //copy_ubuf_to_gm(dbg_h_attnbuf3, u_attnbuf_dbg3, 0, 1, SEQLEN_ALIGN/32, 0, 0);
+    //copy_ubuf_to_gm(dbg_h_softmax_max_sum, u_softmax_max_sum_dbg, 0, 1, 1, 0, 0);
+  }
+  pipe_barrier(PIPE_ALL);
+}
+
+extern "C" __global__ [aicore] void flash_attention_entry(
+  __gm__ float* __restrict__ q,
+  __gm__ float* __restrict__ k,
+  __gm__ float* __restrict__ v,
+  __gm__ float* __restrict__ o,
+  uint64_t seq_len//,
+  //__gm__ float* __restrict__ dbg_attnbuf1,
+  //__gm__ float* __restrict__ dbg_attnbuf2,
+  //__gm__ float* __restrict__ dbg_attnbuf3,
+  //__gm__ float* __restrict__ dbg_softmax_max_sum
+) {
+  if (block_idx != 0) {
+    return;
+  }
+  flash_attention_impl<float, vector_f32, 64, 6, 48>(q, k, v, o, seq_len//,
+    //dbg_attnbuf1, dbg_attnbuf2, dbg_attnbuf3, dbg_softmax_max_sum
+  );
+}
