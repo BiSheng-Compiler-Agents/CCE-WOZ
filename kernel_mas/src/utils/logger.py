@@ -28,7 +28,7 @@ def get_logger(name: str, level=logging.INFO, enable_console: bool = True):
     if enable_console:
         stream_handler = logging.StreamHandler()
         stream_handler.setLevel(level)
-        stream_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+        stream_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s')
         stream_handler.setFormatter(stream_formatter)
         logger.addHandler(stream_handler)
 

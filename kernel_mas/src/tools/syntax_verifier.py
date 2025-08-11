@@ -12,6 +12,7 @@ import textwrap
 import shutil
 from kernel_mas.src.utils import get_logger
 from kernel_mas import KERNEL_PATH
+import tempfile
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -31,6 +32,10 @@ class CCECTool(Tool):
         super().__init__(**kwargs)
         logger.info("Initializing CCEC syntax verifier tool...")
 
+        # try: 
+        #     self.compiler_path = os.environ['CCEC_PATH']
+        # except KeyError:
+        #     raise Exception('Please set the path to ccec compiler using environment variable CCEC_PATH.')
         self.compiler_path = shutil.which('ccec')
         if self.compiler_path is None:
             raise Exception(f"Cannot find ccec! Please build it and add it to the PATH.")
@@ -43,7 +48,7 @@ class CCECTool(Tool):
         logger.info(f'Invoking the CCEC syntax verifier tool...')
 
         # Write code into a cce file in a temporary directory
-        temp_path = os.path.join(Path(__file__).parent.parent.parent, 'temp')
+        temp_path = tempfile.mkdtemp(prefix="syntax_verifier_", dir="/tmp")
         os.makedirs(temp_path, exist_ok=True)
         cce_file = os.path.join(temp_path, f'syntax_check_{int(time.time())}_{os.getpid()}.cce')
         with open(cce_file, 'w') as file:
@@ -118,21 +123,25 @@ class CCECTool(Tool):
             compiler_stdout = ""
             compiler_stderr = "Compiler invocation timed out after 240 seconds"
 
-        if suppress_notes:
-            lines = compiler_stderr.splitlines()
-            result = []
-            skip = False
-            for line in lines:
-                if 'note:' in line:
-                    skip = True
-                    continue 
-                if skip:
-                    if 'error:' in line or 'warning:' in line:
-                        skip = False  
-                        result.append(line)
-                else:
-                    result.append(line)
-            compiler_stderr = '\n'.join(result)
+        lines = compiler_stderr.splitlines()
+        result = []
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            if any(tag in line for tag in ('note:', 'warning:', 'error:')):
+                block = [line]
+                i += 1
+                # collect following lines that do NOT contain these tags
+                while i < len(lines) and not any(tag in lines[i] for tag in ('note:', 'warning:', 'error:')):
+                    block.append(lines[i])
+                    i += 1
+                string_block = '\n'.join(block)
+                if string_block not in result:
+                    result.append(string_block)
+            else:
+                i += 1
+
+        compiler_stderr = '\n'.join(result)
 
         # --------- Prepare the compilation result ---------
         compile_result = {
@@ -144,4 +153,22 @@ class CCECTool(Tool):
         logger.info(f'Compiling file: {cce_file} successfully completed.')
 
         return compile_result
+
+if __name__ == "__main__":
+    cce_flags = {
+        "compiler_flags": ["-v", "-c", "--cce-aicore-only", "-O2", "-std=c++17",
+        "--cce-aicore-arch=dav-m300",
+        "-mllvm", "-cce-aicore-function-stack-size=16000",
+        "-mllvm", "-cce-aicore-fp-ceiling=2",
+        "-mllvm", "-cce-aicore-record-overflow=false",
+        "--cce-auto-sync",
+        "-mllvm", "-api-deps-filter"],
+        "includes": ["/usr/include/c++/12",
+        "/usr/include/x86_64-linux-gnu/c++/12"],
+    }
+    code = Path(__file__).parent / 'test.cce'
+    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
+    compile_result = CCECTool.compile(cce_file=str(code), suppress_notes=True, **cce_flags)
+    print(compile_result['compiler_stderr'])
+    print(compile_result['compiler_stdout'])
 

@@ -11,3 +11,9 @@ LOG_PATH = Path(__file__).parent / 'logs'
 DOCUMENT_PATH = Path(__file__).parent / 'documents'
 KERNEL_PATH = Path(__file__).parent / 'kernels'
 DATABASE_PATH = Path(__file__).parent / 'database'
+PARTITION = {
+    "manager": 0,
+    "translator": 0,
+    "optimizer": 0,
+    "optimizer_manager": 0,
+}

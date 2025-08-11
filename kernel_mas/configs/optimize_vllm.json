@@ -220,7 +220,7 @@
                             "params": {
                                 "doc_path": "vector_instructions.yaml"
                             }
-                        }
+                        }      
                     ],
                     "step_callbacks": [
                         {

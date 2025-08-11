@@ -29,6 +29,7 @@ import textwrap
 import re
 from pathlib import Path
 import shutil
+import tempfile
 
 YELLOW_HEX = "#d4b702"
 
@@ -139,6 +140,87 @@ class TranslateAgent(MultiStepAgent):
         """Returns a combined list of tools and managed agents."""
         return list(self.tools.values()) + list(self.managed_agents.values())
     
+    def _check_agent_input(self, tool_name: str, tool_arguments: Dict):
+        # We must raise AgentErrors otherwise the agent run is terminated
+        if tool_name == "debugger":
+            # Check if the file kernel_debug.cce exists
+            kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+            kernel_dir = os.path.dirname(self.kernel_path)
+            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
+            os.makedirs(output_dir, exist_ok=True)
+            temp_path = tempfile.mkdtemp(prefix="translate_agent_", dir="/tmp")
+            os.makedirs(temp_path, exist_ok=True)
+
+            # check if there are compilation errors
+            # debugger agent should not deal with compilation issues
+            if not isinstance(tool_arguments['additional_args'], dict) or len(tool_arguments['additional_args'].keys()) != 1:
+                message = '''
+                Please pass the cce code to the `debugger` agent using exactly one argument in `additional_args` like:
+                {
+                    "name": "debugger",
+                    "arguments": {
+                        "task": **/ task description /**,
+                        "additional_args": {
+                            "code": **/ cce code to be debugged /**
+                        }
+                    }
+                }
+                '''
+                logger.error(message)
+                raise AgentError(message, self.logger)
+
+            cce_file_temp = os.path.join(temp_path, 'kernel_debug.cce')
+            cce_code = next(iter(tool_arguments['additional_args'].values()))
+            with open(cce_file_temp, 'w') as f:
+                f.write(cce_code)
+            compiler_result = CCECTool.compile(cce_file_temp, **(self.cce_flags or {}))
+            shutil.rmtree(temp_path)
+            if not compiler_result['status']:
+                message = f'''The code you tried to provide to the debugger agent cannot be compiled due to following errors:
+                {compiler_result['compiler_stderr']}
+                '''
+                logger.error(message)
+                raise AgentError(message, self.logger)
+
+            # If the optimzier agent is trying to call debugger, make sure it has optimized the code 
+            if self.name == "optimizer": 
+                match = re.search(r"__VEC_SCOPE__", cce_code)
+                if not match:
+                    message = '''The code you tried to provide to the debugger agent is not optimized!
+                    Make sure to optimize the cce code using vector instructions such as `vlds` before giving it to the debugger agent.
+                    '''
+                    logger.error(message)
+                    raise AgentError(message, self.logger)
+            # update arguments of debugger agent with kernel name
+            tool_arguments['additional_args']["dav_lib_path"] = f"./{kernel_name}.o"
+            
+        if self.partition and tool_name == "optimizer":
+            value = kernel_mas.PARTITION["optimizer"]
+            passed_partition_val = None
+            match = re.search(r"partition_(\d+)", tool_arguments["task"])
+            if match:
+                passed_partition_val = int(match.group(1))
+            else:
+                for text in tool_arguments['additional_args'].values():
+                    match = re.search(r"partition_(\d+)", text)
+                    if match:
+                        passed_partition_val = int(match.group(1))
+                        break
+            if passed_partition_val is None:
+                message = f'''
+                Please provide the partition file name like `partition_i.txt.`
+                `i` should be the number of partition to be processed.  
+                '''
+                logger.error(message)
+                raise AgentError(message, self.logger)
+            elif passed_partition_val != value:
+                message = f'''
+                Invalid partition is provided to the optimizer agent! 
+                The correct partition to provide is partition_{value}.txt. 
+                '''
+                logger.error(message)
+                raise AgentError(message, self.logger)
+    
     def process_tool_calls(
         self, chat_message: ChatMessage, memory_step: ActionStep
     ) -> Generator[ToolCall | ToolOutput]:
@@ -168,6 +250,8 @@ class TranslateAgent(MultiStepAgent):
                 isinstance(tool_arguments, dict) and \
                 len(tool_arguments.keys()) != 1:
                 tool_arguments = {"answer": tool_arguments["choices"][0]['message']['content']}
+
+            self._check_agent_input(tool_name, tool_arguments)
                 
             self.logger.log(
                 Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),

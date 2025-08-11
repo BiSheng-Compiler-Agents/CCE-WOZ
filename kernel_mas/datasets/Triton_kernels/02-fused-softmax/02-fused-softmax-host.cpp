@@ -80,7 +80,7 @@ void run_softmax_kernel(vector<float> &host_input1, vector<float> &host_output, 
     CHECK(rtDeviceReset(0));
     CHECK(rtSetDevice(0));
 
-    auto binary_data = readFile<char>("./02-fused-softmax.o");
+    auto binary_data = readFile<char>("./02-fused-softmax-kernel.o");
     rtDevBinary_t binary;
     binary.magic = RT_DEV_BINARY_MAGIC_ELF;
     binary.version = 0;

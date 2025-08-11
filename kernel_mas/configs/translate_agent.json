@@ -45,7 +45,8 @@
                     "final_answer_checks": [],
                     "prompt": "cce_translator",
                     "name": "cce_translator",
-                    "description": "A code converter. Receive a Triton kernel written in Python and convert it into a valid, semantically equivalent CCE kernel using Ascend AI Core syntax"
+                    "description": "A code converter. Receive a Triton kernel written in Python and convert it into a valid, semantically equivalent CCE kernel using Ascend AI Core syntax",
+                    "has_custom_agent": true
                 }
             },
             {
@@ -68,7 +69,8 @@
                     "final_answer_checks": [],
                     "prompt": "cce_optimizer",
                     "name": "cce_optimizer",
-                    "description": "A CCE kernel optimizer to vectorize and optimize an already valid CCE kernel"
+                    "description": "A CCE kernel optimizer to vectorize and optimize an already valid CCE kernel",
+                    "has_custom_agent": true                    
                 }
             },            
             {
@@ -98,7 +100,8 @@
                     "final_answer_checks": [],
                     "prompt": "cce_verifier",
                     "name": "cce_verifier",
-                    "description": "A compiler tool wrapper for verifying CCE kernel syntax. Receive a path to CCE kernel and Call `compile_cce(cce_path=...)`"
+                    "description": "A compiler tool wrapper for verifying CCE kernel syntax. Receive a path to CCE kernel and Call `compile_cce(cce_path=...)`",
+                    "has_custom_agent": true
                 }
             },
             {
@@ -126,7 +129,8 @@
                     "final_answer_checks": [],
                     "prompt": "cce_fixer",
                     "name": "cce_fixer",
-                    "description": "A CCE kernel fixer. Receive a faulty CCE kernel code and a list of compilation errors from `compile_cce.` Return a corrected CCE kernel."
+                    "description": "A CCE kernel fixer. Receive a faulty CCE kernel code and a list of compilation errors from `compile_cce.` Return a corrected CCE kernel.",
+                    "has_custom_agent": true                    
                 }
             }
         ],

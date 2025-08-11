@@ -17,6 +17,7 @@ def summarize_memory(memory_step: ActionStep | PlanningStep, agent: Any, supervi
                 prompt_filled = prompt_filled.replace('{ACTION}', action)
                 supervisor_response = supervisor.run(prompt_filled)
                 memory_step.error = error + "\n" + supervisor_response
+                # memory_step.error = supervisor_response
         # use elif because only final answer may have both observation and error
         elif supervisor and memory_step.observations:
             observation = memory_step.observations
@@ -26,5 +27,5 @@ def summarize_memory(memory_step: ActionStep | PlanningStep, agent: Any, supervi
                 prompt_filled = prompt.replace('{OBSERVATIONS}', observation)
                 prompt_filled = prompt_filled.replace('{ACTION}', action)
                 supervisor_response = supervisor.run(prompt_filled)
+                # memory_step.observations = supervisor_response
                 memory_step.observations += "\n" + supervisor_response
-        

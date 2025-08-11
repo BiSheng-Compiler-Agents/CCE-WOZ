@@ -1,1 +1,1 @@
-Triton_kernels/01-vector-add/01-vector-add-kernel.py
+flash_attention/flash_attention_kernel_translator.cce

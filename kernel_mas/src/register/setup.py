@@ -14,9 +14,10 @@ from smolagents import ToolCallingAgent, CodeAgent, LiteLLMModel, ActionStep, Pl
 from kernel_mas.src.models import VLLMModelClient, LiteLLMModelv2
 from kernel_mas.src.tools import \
 CCECTool, FileSaveTool, FileLoadTool, \
-CCECompileTool, ExampleRetrieverTool, \
-InstructionRetrieverTool, CorrectnessTool
-from kernel_mas.src.checkers import is_compiled_correct
+CCECompileTool, ExampleRetrieverTool, HostRetrieverTool, \
+InstructionRetrieverTool, TSPTool, \
+CorrectnessTool, PartitionTool
+from kernel_mas.src.checkers import is_compiled_correct, debugger_final_answer
 from kernel_mas.src.callbacks import summarize_memory
 import argparse
 from functools import partial, wraps
@@ -39,11 +40,14 @@ TOOLS = {"FileSave": FileSaveTool,
          "CCEC": CCECTool,
          "Correctness": CorrectnessTool,
          "ExampleRetriever": ExampleRetrieverTool,
+         "HostRetriever": HostRetrieverTool,
          "InstructionRetriever": InstructionRetrieverTool,
          "CCEC_KM": CCECompileTool,
-         }
+         "TSP": TSPTool,
+         "Partition": PartitionTool}
 
 FINAL_ANSWER_CHECKS = {"is_compiled_correct": is_compiled_correct,
+                       "debugger_final_answer": debugger_final_answer
                        }
 
 STEP_CALLBACKS = {"summarize_memory": summarize_memory,
@@ -148,7 +152,7 @@ def register_tool(tool_config: Dict, args: argparse.Namespace) -> Any:
                       f"Please select from the list of available tools:\n{TOOLS.keys()}"))
     tool_cls = TOOLS.get(tool_class)
     try:
-        if tool_cls in [FileSaveTool, FileLoadTool, CorrectnessTool]:
+        if tool_cls in [TSPTool, PartitionTool, FileSaveTool, FileLoadTool, CorrectnessTool]:
             tool = tool_cls(**(tool_params or {}), kernel_path=args.kernel, experiment=args.experiment)  
         else:
             tool = tool_cls(**(tool_params or {}))  

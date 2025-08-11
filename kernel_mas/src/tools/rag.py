@@ -198,6 +198,20 @@ class ExampleRetrieverTool(Tool):
             ]
         )
     
+
+class HostRetrieverTool(ExampleRetrieverTool):
+    name = "host_retriever"
+    description = "Uses semantic search to retrieve template host codes that could be most relevant to answer your query."
+    inputs = {
+        "query": {
+            "type": "string",
+            "description": "The query to perform. This should be semantically close to your target information. Use the affirmative form rather than a question."
+        }
+    }
+    output_type = "string"
+    def __init__(self, doc_paths, split = False, topk = 10, retriever = "bm25", language = None, **kwargs):
+        super().__init__(doc_paths, split, topk, retriever, language, **kwargs)
+    
 class InstructionRetrieverTool(Tool):
     name = "instruction_retriever"
     description = "Uses semantic search to retrieve the instruction guides for a requested instruction in your query."

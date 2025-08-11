@@ -1,0 +1,150 @@
+#define ALWAYSINLINE __attribute__((always_inline))
+
+ALWAYSINLINE inline [aicore] float scalar_exp(float x) {
+    if (x > 88.0f)  return 3.402823e38f; // ~FLT_MAX
+    if (x < -88.0f) return 0.0f;
+    float base = 1.0f + x / 1024.0f;
+    float r = base;
+    #pragma unroll
+    for (int i = 0; i < 10; ++i) {
+        r *= r;
+    }
+    return r;
+}
+
+// --------------------------------------------
+// FlashAttention Forward (Scalar, Single-Head)
+// Q: [M, D], K: [N, D], V: [N, D], O: [M, D]
+// --------------------------------------------
+extern "C" __global__ [aicore] void flash_attn_scalar_fwd(
+    __gm__  float* __restrict__ Q,       // [M, D]
+    __gm__  float* __restrict__ K,       // [N, D]
+    __gm__  float* __restrict__ V,       // [N, D]
+    __gm__  float* __restrict__ O,       // [M, D]
+    uint64_t M,
+    uint64_t N,
+    uint64_t D,
+    float scale                        // = 1.f / sqrtf(D)
+) {
+    set_atomic_none();
+
+    if (block_idx >= M) return;
+
+    // -------------------------------
+    // Tile size
+    // -------------------------------
+    const uint64_t TILE_N = 64;
+
+    // -------------------------------
+    // q_ub     : D
+    // acc_ub   : D
+    // k_ub     : TILE_N * D
+    // v_ub     : TILE_N * D
+    // s_ub     : TILE_N   (scores)
+    // p_ub     : TILE_N   (exp(scores - m_new))
+    // -------------------------------
+    __ubuf__ float* q_ub   = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* acc_ub = (__ubuf__ float*)get_imm(D * sizeof(float));
+    __ubuf__ float* k_ub   = (__ubuf__ float*)get_imm(2 * D * sizeof(float));
+    __ubuf__ float* v_ub   = (__ubuf__ float*)get_imm((2 * D + TILE_N * D) * sizeof(float));
+    __ubuf__ float* s_ub   = (__ubuf__ float*)get_imm((2 * D + 2 * TILE_N * D) * sizeof(float));
+    __ubuf__ float* p_ub   = (__ubuf__ float*)get_imm((2 * D + 2 * TILE_N * D + TILE_N) * sizeof(float));
+
+    // -------------------------------
+    // Load a row of Q
+    // -------------------------------
+    uint64_t q_row_off = block_idx * D; // row-major
+    copy_gm_to_ubuf(q_ub, Q + q_row_off, 0, 1, (D * sizeof(float)) / 32, 0, 0);
+    set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
+
+    for (uint64_t d = 0; d < D; ++d) acc_ub[d] = 0.0f;
+    float m_i = -1e30f; // running max
+    float l_i = 0.0f;   // running sum of exp
+
+    // -------------------------------
+    // 
+    // -------------------------------
+    for (uint64_t t = 0; t < N; t += TILE_N) {
+        uint64_t L = (t + TILE_N <= N) ? TILE_N : (N - t);
+
+        // ---- Copy K[t : t+L, :] to UB ----
+        // K: [N, D]，row-major
+        // Copy L*D floats from k
+        uint64_t kv_elems = L * D;
+        copy_gm_to_ubuf(k_ub, K + t * D, 0, 1, (kv_elems * sizeof(float)) / 32, 0, 0);
+
+        // ---- Copy V[t : t+L, :] 到 UB ----
+        copy_gm_to_ubuf(v_ub, V + t * D, 0, 1, (kv_elems * sizeof(float)) / 32, 0, 0);
+
+        set_flag(PIPE_MTE2, PIPE_S, EVENT_ID1);
+        wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID1);
+
+        // ---- Compute tile scores: s_j = (q · k_j) * scale ----
+        float tile_max = -1e30f;
+        for (uint64_t j = 0; j < L; ++j) {
+            // dot(q, k_j)
+            float dot = 0.0f;
+            const __ubuf__ float* k_vec = k_ub + j * D;
+            for (uint64_t d = 0; d < D; ++d) {
+                dot += q_ub[d] * k_vec[d];
+            }
+            float s = dot * (float)(0.25);
+            s_ub[j] = s;
+            if (s > tile_max) tile_max = s;
+        }
+
+        // ---- Online softmax ----
+        // m_new = max(m_i, max_j s_j)
+        float m_new = (m_i > tile_max) ? m_i : tile_max;
+
+        // alpha = exp(m_i - m_new)
+        float alpha = (m_i <= -1e29f) ? 0.0f : scalar_exp(m_i - m_new);
+
+        // p_j = exp(s_j - m_new)，accumulate 'sum_p'
+        float sum_p = 0.0f;
+        for (uint64_t j = 0; j < L; ++j) {
+            float p = scalar_exp(s_ub[j] - m_new);
+            p_ub[j] = p;
+            sum_p += p;
+        }
+
+        // Update l_i and acc
+        float l_new = l_i * alpha + sum_p;
+
+        // acc = acc * alpha + Σ_j p_j * v_j
+        for (uint64_t d = 0; d < D; ++d) {
+            acc_ub[d] *= alpha;
+        }
+        for (uint64_t j = 0; j < L; ++j) {
+            const __ubuf__ float* v_vec = v_ub + j * D;
+            float pj = p_ub[j];
+            for (uint64_t d = 0; d < D; ++d) {
+                acc_ub[d] += pj * v_vec[d];
+            }
+        }
+
+        m_i = m_new;
+        l_i = l_new;
+    }
+
+    // -------------------------------
+    // Normalization：o_i = acc / l_i
+    // -------------------------------
+    if (l_i == 0.0f) {
+        for (uint64_t d = 0; d < D; ++d) {
+            acc_ub[d] = 0.0f;
+        }
+    } else {
+        float inv_l = 1.0f / l_i;
+        for (uint64_t d = 0; d < D; ++d) {
+            acc_ub[d] *= inv_l;
+        }
+    }
+
+    // Write to GM
+    uint64_t o_row_off = block_idx * D;
+    copy_ubuf_to_gm(O + o_row_off, acc_ub, 0, 1, (D * sizeof(float)) / 32, 0, 0);
+    set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+}

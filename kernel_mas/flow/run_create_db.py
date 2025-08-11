@@ -44,12 +44,31 @@ def update_optimizer_db():
         for item in optimizer_db:
             f.write(json.dumps(item) + "\n")
 
+def update_debugger_db():
+    os.makedirs(DATABASE_PATH, exist_ok=True)
+    debugger_db = []
+    host_path = os.path.join(KERNEL_PATH, 'host_codes')
+    for path in os.listdir(host_path):
+        absolute_path = os.path.join(host_path, path) 
+        with open(absolute_path, 'r') as f:
+            host_code = f.read()
+            new_item = {"text": f"Host code example: {host_code}"}
+        debugger_db.append(new_item)
+
+    debugger_db_path = os.path.join(DATABASE_PATH, "debugger_host_codes.jsonl")
+    with open(debugger_db_path, 'w') as f:
+        for item in debugger_db:
+            f.write(json.dumps(item) + "\n")
+
 def create_kernel_db():
     # Update translator_cce_kernels db
     update_translator_db()
 
     # Update optimizer_cce_kernels db
     update_optimizer_db()
+
+    # Update debugger_host_codes db
+    update_debugger_db()
 
 def main(args):
     create_kernel_db()

@@ -1,0 +1,39 @@
+{
+    "name": "CCE WOZ Manager Agent",
+    "class": "Translate",
+    "params": {
+        "model": {
+            "name": "CCE WOZ Manager Agent",
+            "class": "VLLM",
+            "params": {
+                "api_base": "http://ptlaby32.rnd.huawei.com:3260/v1/chat/completions",
+                "model_path": "/nfs/ptlaby33/home/j84389114/LLM_ZOO_V100/Qwen2.5-32B-Instruct-AWQ/",
+                "max_gen_len": 32678
+            }
+        },
+        "max_steps": 100,
+        "max_tool_threads": 1,
+        "tools": [
+            {
+                "name": "FileSave",
+                "class": "FileSave",
+                "params": {}
+            },
+            {
+                "name": "CCEC_KM",
+                "class": "CCEC_KM",
+                "params": { 
+                    "env_path" : ".env"
+                }
+            }            
+        ],
+        "step_callbacks": [],
+        "managed_agents": [
+        ],
+        "final_answer_checks": [],
+        "prompt": "cce_single_agent",
+        "name": null,
+        "description": null,
+        "has_custom_agent": true
+    }
+}

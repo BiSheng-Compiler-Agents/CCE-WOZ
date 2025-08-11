@@ -1,0 +1,133 @@
+import sys
+sys.path.insert(0, '.')
+
+from kernel_mas.src.utils import get_logger
+from smolagents import Tool
+import os
+from textwrap import dedent
+import re
+from kernel_mas import OUTPUT_PATH
+import glob
+import json
+import textwrap
+
+logger = get_logger(__name__, enable_console=True)
+
+class CombinerTool(Tool):
+    name = "combiner"
+    description = """
+    This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
+    """
+    inputs = {}
+    output_type = "string"
+    def __init__(self,
+                 experiment: str,
+                 kernel_path: str,
+                 **kwargs
+                 ):
+            super().__init__(**kwargs)
+            self.kernel_path = kernel_path
+            self.experiment = experiment
+
+    def forward(self):
+        kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+        kernel_path = os.path.dirname(self.kernel_path)
+        path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path)
+        optimizer_file_names = f'{kernel_name}_partition_*_optimizer.cce' 
+        translator_file_name = f'{kernel_name}_translator.cce' 
+        if not os.path.isfile(os.path.join(path, translator_file_name)):
+            message = dedent(f'''
+                             Could not find translator agent's output file with name {translator_file_name}!
+                             ''')
+            logger.error(message)
+
+            return message
+
+        with open(os.path.join(path, translator_file_name), 'r') as f:
+            scalar_code = f.readlines()
+    
+        metadata_file = 'metadata.json'
+        if not os.path.isfile(os.path.join(path, metadata_file)):
+            message = dedent(f'''
+                    Could not find metadata file for partitions!
+                    Make sure to call the `partitioner` tool first, then vectorize each partition using `optimizer` agent before calling `combiner` tool!
+                    ''')
+            logger.error(message)
+
+            return message 
+        
+        with open(os.path.join(path, metadata_file), 'r') as f:
+            metadata = json.load(f)
+        
+        vectorized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)))
+
+        if not vectorized_partition_files:
+            message = dedent(f'''
+                    Could not find any vectorized partition!
+                    Make sure to vectorize each partition using `optimizer` agent before calling `combiner` tool!     
+                    ''')
+            logger.error(message)
+
+            return message 
+        
+        if len(metadata) != len(vectorized_partition_files):
+            message = dedent(f'''
+                    The number of vectorized partitions does not match the total number of partitions that need to be vectorized!
+                    Make sure to vectorize all partitions using `optimizer` agent before calling `combiner` tool!      
+                    ''')
+            logger.error(message)
+
+            return message 
+        
+        vectorized_code = scalar_code.copy()
+        offset = 0
+        for i, (f, (k, m)) in enumerate(zip(vectorized_partition_files, metadata.items())):
+            startline = m.get('startline') - 1 + offset
+            endline = m.get('endline') + offset
+            with open(os.path.join(path, f), 'r') as f:
+                vector_partition_code = f.read()
+
+            vec_scope = re.search(r'__VEC_SCOPE__ \{', vector_partition_code)
+            if not vec_scope:
+                message = dedent(f'''
+                    Could not find any __VEC_SCOPE__ in Partition_{i}!
+                    Ask `optimizer` agent to optimize this partition before calling the `combiner` tool!      
+                    ''')
+                logger.error(message)
+                return message
+            
+            s, e = vec_scope.span(0)
+            vec_scope_code = '__VEC_SCOPE__ {'
+            s += len(vec_scope_code)
+            open_count = 1
+            close_count = 0
+            while open_count != close_count:
+                if vector_partition_code[e] == '}':
+                    close_count += 1
+                elif vector_partition_code[e] == '{':
+                    open_count += 1
+                e += 1
+
+            vec_scope_code += textwrap.dedent(vector_partition_code[s:e])
+        
+            before_partition = vectorized_code[:startline]
+            partition = vectorized_code[startline:endline]
+            after_partition = vectorized_code[endline:]
+
+            # Add indentation to vec scope code
+            indent = len(partition[0]) - len(partition[0].lstrip(' '))
+            prefix = " " * indent
+            vec_scope_code_indented = textwrap.indent(vec_scope_code, prefix)
+            vec_scope_code_indented_lines = vec_scope_code_indented.splitlines(keepends=True)
+            len_before_insertion = len(vectorized_code)
+            vectorized_code = [*before_partition, *vec_scope_code_indented_lines, *after_partition]
+            len_after_insertion = len(vectorized_code)
+            offset += len_after_insertion - len_before_insertion
+
+        return ''.join(vectorized_code)
+
+if __name__ == "__main__":
+      
+    combinator = CombinerTool(kernel_path='Triton_kernels/02-fused-softmax/02-fused-softmax-kernel.py', experiment='fused_softmax')
+    code = combinator.forward()
+    print(code)

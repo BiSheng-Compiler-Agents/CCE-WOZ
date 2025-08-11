@@ -10,11 +10,12 @@ from typing import *
 import logging
 import textwrap
 import shutil
-from kernel_mas.src.tools import CCECTool
+from kernel_mas.src.tools import CCECTool, ConstructorTool
 from kernel_mas.src.utils import get_logger, sftp_file_transfer
 from kernel_mas import OUTPUT_PATH
 import paramiko
 import re
+import tempfile
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -26,7 +27,7 @@ class CorrectnessTool(Tool):
     inputs = {
         "host_code": {
             "type": "string",
-            "description": "The generated host code to test the cce kernel."
+            "description": "The generated host code to test the cce kernel. It can also be the file name of the saved host code"
         },
         "cce_code": {
             "type": "string",
@@ -38,6 +39,7 @@ class CorrectnessTool(Tool):
                 gpp_flags: Dict,
                 experiment: str, 
                 kernel_path: str,
+                epsilon: float = 1e-4,
                 **kwargs):
         super().__init__(**kwargs)
         logger.info("Initializing correctness verifier tool...")
@@ -50,18 +52,34 @@ class CorrectnessTool(Tool):
         self.gpp_flags = gpp_flags
         self.experiment = experiment 
         self.kernel_path = kernel_path
+        self.epsilon = epsilon
 
         logger.info("Initializing correctness verifier tool successfully completed.")
 
     def forward(self, host_code: str, cce_code: str) -> str:
         logger.info(f'Invoking the correctness verifier tool...')
-        logger.info(f'Generated host code:\n{host_code}')
         logger.info(f'Generated cce code:\n{cce_code}')
 
-        # Write code into a cce file in a temporary directory
-        temp_path = os.path.join(Path(__file__).parent.parent.parent, 'temp')
-        os.makedirs(temp_path, exist_ok=True)
+        if os.path.splitext(host_code)[-1] == '.cpp':
+            kernel_path = os.path.dirname(self.kernel_path)
+            host_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, host_code)
+            if not os.path.exists(host_path):
+                raise Exception(f'The provided path for host code {host_code} does not exist!')
+            with open(host_path, 'r') as file:
+                host_code = file.read()
+
+        # Preprocess host code
         kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+        constructor = ConstructorTool(host_code=host_code,
+                                      cce_code=cce_code,
+                                      kernel_path=self.kernel_path,
+                                      epsilon=self.epsilon)
+        host_code = constructor.construct()
+        logger.info(f'Generated host code:\n{host_code}')
+
+        # Write code into a cce file in a temporary directory
+        temp_path = tempfile.mkdtemp(prefix="correctness_verifier_", dir="/tmp")
+        os.makedirs(temp_path, exist_ok=True)
         host_file = os.path.join(temp_path, 'correctness_check_host.cpp')
         cce_file = os.path.join(temp_path, f'{kernel_name}.cce')
         with open(host_file, 'w') as file:
@@ -117,7 +135,7 @@ class CorrectnessTool(Tool):
         else:
             logger.info(correctness_result['correctness_stderr'])
             return correctness_result['correctness_stderr']
-                
+ 
     @staticmethod
     def verify(host_file: str, output_dir: str,
                 experiment: str, compile_only: bool,
@@ -252,3 +270,89 @@ class CorrectnessTool(Tool):
         }
 
         return host_compilation_result, correctness_result
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    cce_flags = {
+        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+        "--cce-aicore-arch=dav-m300",
+        "-mllvm", "-cce-aicore-function-stack-size=16000",
+        "-mllvm", "-cce-aicore-fp-ceiling=2",
+        "-mllvm", "-cce-aicore-record-overflow=false",
+        "--cce-auto-sync",
+        "-mllvm", "-api-deps-filter"],
+        "includes": ["/usr/include/c++/12",
+        "/usr/include/x86_64-linux-gnu/c++/12"],
+        "custom_includes": ["scalar_cce_kernels/expf.cce",
+        "scalar_cce_kernels/exp2f.cce",
+        "scalar_cce_kernels/logf.cce"]
+    }
+    gpp_flags = {
+        "compiler_flags": ["-O2"],
+        "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+        "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+        "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+        "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+    }
+    host_code = 'host_template.cpp'
+    cce_code = '''
+    #define VL_t (256/sizeof(float))
+
+    extern "C" __global__ [aicore] void add_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, __gm__ float* output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE){
+        uint64_t pid = block_idx;
+        uint64_t block_start = pid * BLOCK_SIZE;
+        uint64_t num_elements_to_process = min(BLOCK_SIZE, n_elements - block_start);
+
+        __ubuf__ float* x_ubuf = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* y_ubuf = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(float));
+        __ubuf__ float* output_ubuf = (__ubuf__ float*)get_imm(2 * BLOCK_SIZE * sizeof(float));
+
+        copy_gm_to_ubuf(x_ubuf, x_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+        copy_gm_to_ubuf(y_ubuf, y_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+        uint16_t inner_loopcount = (num_elements_to_process + VL_t - 1) / VL_t;
+
+        __VEC_SCOPE__{
+            vector_bool preg_all = pset_b32(PAT_ALL);
+
+            for (uint16_t j = 0; j < inner_loopcount; ++j)
+            {
+                vector_f32 vreg_x;
+                vector_f32 vreg_y;
+                vector_f32 vreg_result;
+                uint32_t offset = j * VL_t;
+
+                vlds(vreg_x, x_ubuf, offset, NORM);
+                vlds(vreg_y, y_ubuf, offset, NORM);
+                vadd(vreg_result, vreg_x, vreg_y, preg_all, MODE_ZEROING);
+                vsts(vreg_result, output_ubuf, offset, NORM_B32, preg_all);
+            }
+        }
+
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+
+        copy_ubuf_to_gm(output_ptr + block_start, output_ubuf, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+
+        set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    }
+    '''
+    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
+    os.environ["SSH_USERNAME"] = "HwHiAiUser"
+    os.environ["SSH_HOSTIP"] = "10.123.165.50"
+    os.environ["SSH_PASSWORD"]="Mind@123"
+    os.environ["CANN_PATH"] = "/home/HwHiAiUser/cann_install/"
+    verifier = CorrectnessTool(cce_flags, gpp_flags, experiment='debug_partition1',
+                               kernel_path='flash_attention/add.cce'
+                               )
+    message = verifier.forward(host_code, cce_code)
+    print(message)

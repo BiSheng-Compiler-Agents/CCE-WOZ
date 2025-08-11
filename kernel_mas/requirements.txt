@@ -10,4 +10,8 @@ langchain-huggingface
 rank_bm25 
 pypdf
 sentence-transformers
-faiss-cpu
+faiss-cpu 
+bitsandbytes
+tree-sitter
+tree-sitter-cpp
+tree-sitter-python

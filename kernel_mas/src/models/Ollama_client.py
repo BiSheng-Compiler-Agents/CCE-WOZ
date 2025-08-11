@@ -73,6 +73,10 @@ def parse_json_blob(json_blob: str) -> tuple[dict[str, str]]:
         return blocks
 
     # Extract {} Blocks
+    num_open = len(re.findall("{", json_blob))
+    num_close = len(re.findall("}", json_blob))
+    if num_open != num_close:
+        raise Exception(f"The number of '{{' does not match the number of '}}' in your response! Found {num_open} '{{' characters and {num_close} '}}' characters.")
     candidates = find_blocks(json_blob)
 
     # choose {} blocks that are like {"name": ..., "arguments": ...}
@@ -89,7 +93,7 @@ def parse_json_blob(json_blob: str) -> tuple[dict[str, str]]:
         raise Exception("You tried to call tools more than once! Include only one tool call in your response.")
     if not json_data_list:
         raise Exception('''Could not find any tool call with format {"name": ..., "arguments": ...} in your response!
-                        Please include a correct tool call in your response.''')
+                        Please include a correct tool call in your response where each new line is replaced with \\n character.''')
     
     json_data = json_data_list[-1]
 
