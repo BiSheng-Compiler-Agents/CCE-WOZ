@@ -1,0 +1,152 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+#include <cassert>
+#include <chrono>
+
+#include "runtime/rt.h"
+
+#define VL 64
+
+#define CHECK(cmd)                                                \
+    do {                                                          \
+        rtError_t _err = (cmd);                                   \
+        if (_err != RT_ERROR_NONE) {                              \
+            fprintf(stderr, "%s failed at %s:%d, error: %#x\n",   \
+                    #cmd, __FILE__, __LINE__, _err);              \
+            abort();                                              \
+        } else {                                                  \
+            printf("%s success\n", #cmd);                          \
+        }                                                         \
+    } while (0)
+
+using namespace std;
+
+template <typename T>
+vector<T> readFile(const string &fileName)
+{
+  ifstream ifs(fileName.c_str(), ios::in | ios::binary | ios::ate);
+
+  ifstream::pos_type fileSize = ifs.tellg();
+  ifs.seekg(0, ios::beg);
+
+  vector<T> bytes(fileSize / sizeof(T));
+  ifs.read(reinterpret_cast<char*>(bytes.data()), fileSize);
+
+  return bytes;
+}
+
+void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, uint64_t M, uint64_t N) {
+    // === Load and register binary ===
+    CHECK(rtSetDevice(0));
+    CHECK(rtDeviceReset(0));
+    CHECK(rtSetDevice(0));
+
+    auto binary_data = readFile<char>("./softmax_vector_mn.o");
+    rtDevBinary_t binary;
+    binary.magic = RT_DEV_BINARY_MAGIC_ELF;
+    binary.version = 0;
+    binary.data = (char*)binary_data.data();
+    binary.length = binary_data.size();
+
+    void* binHandle = nullptr;
+    CHECK(rtDevBinaryRegister(&binary, &binHandle));
+
+    std::shared_ptr<int> funcHandle = std::make_shared<int>();
+    CHECK(rtFunctionRegister(binHandle, (void*)(funcHandle.get()), "vectorized_softmax_kernel", "vectorized_softmax_kernel", 0));
+
+    // === Create stream ===
+    rtStream_t stream = nullptr;
+    CHECK(rtStreamCreate(&stream, 0));
+
+    // === Allocate and initialize host memory ===
+    size_t total_elems = M * N;
+    float *x_host = host_input1.data();
+    float *y_host = host_output.data();
+
+    // === Allocate device memory ===
+    void *x_dev = nullptr, *y_dev = nullptr;
+    CHECK(rtMalloc(&x_dev, total_elems * sizeof(float), RT_MEMORY_HBM | RT_MEMORY_POLICY_NONE, 0));
+    CHECK(rtMalloc(&y_dev, total_elems * sizeof(float), RT_MEMORY_HBM | RT_MEMORY_POLICY_NONE, 0));
+
+    // === Copy input to device ===
+    CHECK(rtMemcpy(x_dev, total_elems * sizeof(float), x_host, total_elems * sizeof(float), RT_MEMCPY_HOST_TO_DEVICE));
+
+    // === Kernel launch ===
+    uint32_t m_arg = M;
+    uint32_t n_arg = N;
+    void *args[] = {x_dev, y_dev, (void*)m_arg, (void*)n_arg};
+
+    CHECK(rtKernelLaunch((void*)funcHandle.get(), M, args, sizeof(args), nullptr, stream));
+    CHECK(rtStreamSynchronize(stream));
+
+    // === Copy result back ===
+    CHECK(rtMemcpy(y_host, total_elems * sizeof(float), y_dev, total_elems * sizeof(float), RT_MEMCPY_DEVICE_TO_HOST));
+
+    // === Free resources ===
+    CHECK(rtFree(x_dev));
+    CHECK(rtFree(y_dev));
+    CHECK(rtStreamDestroy(stream));
+    CHECK(rtDeviceReset(0));
+}
+
+int verify(const vector<float>& y_host, const vector<float>& expected, uint64_t M, uint64_t N) {
+    // === Print result ===
+    bool all_pass = true;
+    printf("\n=== Softmax Output ===\n");
+    for (int i = 0; i < M; ++i) {
+        float row_sum = 0.0f;
+        printf("[Row %d]\n", i);
+        for (int j = 0; j < N; ++j) {
+            float val = y_host[i * N + j];
+            float target = expected[i * N + j];
+            if (fabs(val - target) > 1e-3f) {
+                fprintf(stderr, "[Warning] Row %d softmax sum != 1.0f (diff = %.6f)\n", i, fabs(row_sum - 1.0f));
+                all_pass = false;                
+            }
+            row_sum += val;
+            printf("y[%d][%3d] = %.6f\n", i, j, val);
+        }
+        printf("Row %d sum = %.6f\n", i, row_sum);
+        if (fabs(row_sum - 1.0f) > 1e-3f) {
+            fprintf(stderr, "[Warning] Row %d softmax sum != 1.0f (diff = %.6f)\n", i, fabs(row_sum - 1.0f));
+            all_pass = false;
+        }
+        printf("\n");     
+    }
+    if (all_pass) {
+        cout << "✅ All scores match expected results within tolerance.\n" << endl;
+        return 1;
+    }
+    else
+        cout << "❌ Some scores mismatch.\n" << endl;
+    return 0;
+}
+
+int main() {
+    uint64_t M = 512;
+    uint64_t N = 256;
+
+    vector<float> input1 = readFile<float>("./input_data/input1.data");
+    vector<float> expected = readFile<float>("./golden_data/expected.data");
+    vector<float> output(M * N);
+
+    cout << "Output size: " << expected.size() << endl;
+
+    // Run kernel on Ascend device
+    run_softmax_kernel(input1, output, M, N);
+
+    // Verify results
+    if (verify(output, expected, M, N)) {
+        printf("✅ CCE add kernel output matches Triton kernel output.\n");
+    } else {
+        printf("❌ Output mismatch.\n");
+    }    
+    return 0;    
+}
