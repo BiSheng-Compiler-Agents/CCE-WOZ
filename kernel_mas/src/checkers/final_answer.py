@@ -107,8 +107,13 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
         logger.error(host_code_log)
         raise Exception(host_code_log)
 
-    execution_time_str = re.findall("Elapsed time: (.*?) seconds", host_code_log)[0]
-    execution_time = float(execution_time_str)
+    try:
+        execution_time_str = re.findall("Elapsed time: (.*?) seconds", host_code_log)[0]
+        execution_time = float(execution_time_str)
+    except IndexError:
+        execution_time = 0.0
+        logger.warning("The host code does not print 'Elapsed time: xxx seconds'")
+
     logger.info(host_code_log)
     logger.info("Checking correctness of final answer successfully completed.")
 

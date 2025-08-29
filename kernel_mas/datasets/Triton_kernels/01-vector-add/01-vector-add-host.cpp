@@ -7,6 +7,7 @@
 #include <vector>
 #include <assert.h>
 #include <iostream>
+#include <chrono>
 
 #define EPSILON 1e-4f
 using namespace std; 
@@ -110,6 +111,7 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
     // Launch the kernel: blockDim = rows (one task per row)
     int block_dim = (num_elements + block_size - 1) / block_size;
     cout << "Block dim: " << block_dim << endl;
+    auto start = std::chrono::high_resolution_clock::now();
     error = rtKernelLaunch(
         &func_stub,
         (uint32_t)block_dim,
@@ -118,15 +120,17 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
         stream
     );
     assert(error == RT_ERROR_NONE && "rtKernelLaunch failed");
-    printf("===== Kernel asynchronously launched!\n");
+    // printf("===== Kernel asynchronously launched!\n");
 
     // Synchronize and copy results back
     error = rtStreamSynchronize(stream);
     assert(error == RT_ERROR_NONE && "rtStreamSynchronize 1 failed");
-    printf("=====Synchronized!\n");
+    // printf("=====Synchronized!\n");
+    auto end = std::chrono::high_resolution_clock::now();
+    chrono::duration<double> duration = end - start;
+    cout << "Elapsed time: " << duration.count() << " seconds" << std::endl;
 
     error = aclrtMemcpy(host_output.data(), input_size, dev_output, input_size, ACL_MEMCPY_DEVICE_TO_HOST);
-    // cout << host_output[0] << endl;
     assert(error == RT_ERROR_NONE && "aclrtMemcpy 3 failed");
 
     // Cleanup
@@ -153,8 +157,8 @@ int main() {
     vector<float> input2 = readFile<float>("./input_data/input2.data");
     vector<float> expected = readFile<float>("./golden_data/expected.data");
     vector<float> output(expected.size());
-    uint64_t num_elements = expected.size();
-    uint64_t block_size = 20;
+    uint64_t num_elements = expected.size(); // For large arrays, has to be multiple of 64 to avoid aclrtFree errors.
+    uint64_t block_size = 2048; // has to be multiple of 64 to be correct. has to be multiple of 8 to avoid synchronization errors.  
     cout << "Output size: " << expected.size() << endl;
 
     // Run kernel on Ascend device
