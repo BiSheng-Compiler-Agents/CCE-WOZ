@@ -13,7 +13,7 @@ import logging
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
-from transformers import is_torch_available
+from transformers import is_torch_available, AutoTokenizer
 
 from smolagents.tools import Tool
 from smolagents.models import (
@@ -27,6 +27,13 @@ from smolagents.models import (
 )
 from smolagents.utils import _is_package_available
 from smolagents.monitoring import TokenUsage
+
+from pydantic import BaseModel, Field
+from enum import Enum
+
+class ToolCall(BaseModel):
+    name: str = Field(description="Name of the tool")
+    arguments: dict = Field(description="Arguments of the tool")
 
 class VLLMModelClient(Model):
     """
@@ -50,8 +57,26 @@ class VLLMModelClient(Model):
         self.model_id = api_base
         self.api_url = api_base
         self.kwargs = kwargs
+        self.max_completion_tokens = kwargs.get('max_completion_tokens', 3000)
+        self.max_model_len = kwargs.get('max_model_len', 30000)
+        self.max_tokens = self.max_model_len - self.max_completion_tokens  # leave some room for response
 
     def parse_tool_calls(self, message: ChatMessage) -> dict:
+        def find_blocks(s):
+            blocks = []
+            stack = []
+            start = None
+            for i, c in enumerate(s):
+                if c == '{':
+                    if not stack:
+                        start = i
+                    stack.append('{')
+                elif c == '}':
+                    if stack:
+                        stack.pop()
+                        if not stack and start is not None:
+                            blocks.append(s[start:i+1])
+            return blocks
 
         def safe_parse_json(obj_or_str):
             if isinstance(obj_or_str, dict):
@@ -88,20 +113,48 @@ class VLLMModelClient(Model):
             )
 
         # ✅ Case 2: Embedded <tool_call>...</tool_call> or 'Calling tools:' inside string within a dict
-        if isinstance(message.content, dict) and isinstance(message.content.get("content"), str):
-            content_str = message.content["content"]
-            if "<tool_call>" in content_str:
-                match = re.search(r"<tool_call>(.*?)</tool_call>", content_str, flags=re.DOTALL)
-            elif "Calling tools" in content_str:
-                match = re.search(r"Calling tools:\s*(\[([\s\S])*\])", content_str, flags=re.DOTALL)
-            
-            if match:
-                content_str = match.group(1)
+        if isinstance(message.content, str):
             tool_calls = []
-            try:
-                tool_call_data = json.loads(content_str)
-                name = tool_call_data.get("name")
-                arguments = safe_parse_json(tool_call_data.get("arguments"))
+            content_str = message.content
+            # workaround the LLM generating a nested 'ChatMessage' within ChatMessage object
+            if content_str.startswith("ChatMessage"):
+                match = re.search(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content_str, re.DOTALL)
+                if match:
+                    tool_json_str = match.group(1)
+                    try:
+                        tool_call = json.loads(tool_json_str)
+                        tool_calls.append(
+                            ChatMessageToolCall(
+                                id="".join(random.choices("0123456789", k=5)),
+                                type="function",
+                                function=ChatMessageToolCallFunction(name=name, arguments=arguments),
+                            )
+                        )
+                    except json.JSONDecodeError:
+                        raise ValueError(f"Invalid JSON inside <tool_call>: {tool_json_str}")                
+            # Extract {} Blocks
+            num_open = len(re.findall("{", content_str))
+            num_close = len(re.findall("}", content_str))
+            if num_open != num_close:
+                raise Exception(f"The number of '{{' does not match the number of '}}' in your response! Found {num_open} '{{' characters and {num_close} '}}' characters.")
+            candidates = find_blocks(content_str)
+
+            # choose {} blocks that are like {"name": ..., "arguments": ...}
+            json_data_list = []
+            for block in candidates:
+                try:
+                    data = json.loads(block)
+                    if isinstance(data, dict) and "name" in data and "arguments" in data:
+                        json_data_list.append(data)
+                except json.JSONDecodeError:
+                    continue  # Skip invalid JSON
+            
+            if json_data_list != []:
+                if len(json_data_list) > 1:
+                    raise Exception("You tried to call tools more than once! Include only one tool call in your response.")
+                json_data = json_data_list[-1]
+                name = json_data.get("name")
+                arguments = safe_parse_json(json_data.get("arguments"))
                 tool_calls.append(
                     ChatMessageToolCall(
                         id="".join(random.choices("0123456789", k=5)),
@@ -109,8 +162,62 @@ class VLLMModelClient(Model):
                         function=ChatMessageToolCallFunction(name=name, arguments=arguments),
                     )
                 )
-            except Exception as e:
-                raise ValueError(f"Failed to parse one <tool_call>: {e}")
+            else:
+                match = None
+                if "<tool_call>" in content_str:
+                    match = re.search(r"<tool_call>(.*?)</tool_call>", content_str, flags=re.DOTALL)
+                elif "Calling tools" in content_str:
+                    # match = re.search(r"Calling tools:\s*(\[([\s\S])*\])", content_str, flags=re.DOTALL)
+                    match = re.search(r"Calling tools:\n\[(.*)\]", content_str, flags=re.DOTALL)
+                    if not match:
+                        match = re.search(r"Calling tools:\\n\[(.*)\]", content_str, flags=re.DOTALL)
+                if match:
+                    content_str = match.group(1)
+                    try:
+                        # 1. Remove newline and quote marks
+                        clean_str = content_str.strip()
+
+                        # 2. Try using ast.literal_eval to parse
+                        import ast
+                        try:
+                            clean_str = ast.literal_eval(clean_str)
+                        except Exception:
+                            pass
+
+                        # 3. clean_str is a valid JSON
+                        tool_call_data = json.loads(clean_str)
+                        if ("function" in tool_call_data):
+                            tool_call_data = tool_call_data["function"]
+                        name = tool_call_data.get("name")
+                        arguments = safe_parse_json(tool_call_data.get("arguments"))
+                        tool_calls.append(
+                            ChatMessageToolCall(
+                                id="".join(random.choices("0123456789", k=5)),
+                                type="function",
+                                function=ChatMessageToolCallFunction(name=name, arguments=arguments),
+                            )
+                        )
+                    except Exception:
+                        try:
+                            from ast import literal_eval
+                            tool_call_data = literal_eval(content_str)
+                            if ("function" in tool_call_data):
+                                tool_call_data = tool_call_data["function"]
+                            name = tool_call_data.get("name")
+                            arguments = safe_parse_json(tool_call_data.get("arguments"))
+                            tool_calls.append(
+                                ChatMessageToolCall(
+                                    id="".join(random.choices("0123456789", k=5)),
+                                    type="function",
+                                    function=ChatMessageToolCallFunction(name=name, arguments=arguments),
+                                )
+                            )
+                        except Exception: 
+                            pass
+            if tool_calls == []:
+                raise Exception('''Could not find any tool call with format {"name": ..., "arguments": ...} in your response!
+                            Please include a correct tool call in your response in format {"name": ..., "arguments": ...} with no extra text around it.
+                            The tool call must be parsable by json.loads.''')
 
             return ChatMessage(
                 role="assistant",
@@ -183,10 +290,12 @@ class VLLMModelClient(Model):
         messages: List[Dict[str, str]],
         stop_sequences: Optional[List[str]] = None,
         grammar: Optional[str] = None,
+        guided_json: Optional[bool] = False,
         tools_to_call_from: Optional[List[Tool]] = None,
         **kwargs,
     ) -> ChatMessage:
         import requests
+        # messages = self._truncate_inputs(messages)
         completion_kwargs = self._prepare_completion_kwargs(
             messages=messages,
             stop_sequences=stop_sequences,
@@ -198,33 +307,31 @@ class VLLMModelClient(Model):
         messages = completion_kwargs.pop("messages")
         stop_sequences = completion_kwargs.pop("stop", None)
 
-        max_new_tokens = (
-            kwargs.get("max_new_tokens")
-            or kwargs.get("max_tokens")
-            or self.kwargs.get("max_new_tokens")
-            or self.kwargs.get("max_tokens")
-        )
-
-        if max_new_tokens:
-            completion_kwargs["max_new_tokens"] = max_new_tokens
-
         if tools_to_call_from is not None:
             tools_to_call_from = [get_tool_json_schema(tool) for tool in tools_to_call_from]
-        
+
+        json_schema = ToolCall.model_json_schema() if guided_json else None
         payload = {
             "messages": messages,
-            "tools": tools_to_call_from,
             "stop": stop_sequences,
-            "max_gen_len": kwargs.get("max_gen_len", 16000),
+            "max_completion_tokens": self.max_completion_tokens,
             "temperature": kwargs.get("temperature", 0.2),
             "top_p": kwargs.get("top_p", 0.9),
-            "guided_grammar": grammar if grammar else None,
-            "guided_decoding_backend": "xgrammar"
+            "guided_json": json_schema,
+            "truncate_prompt_tokens": self.max_tokens
         }
-        out = requests.post(self.api_url, json=payload, timeout=600, headers={"Content-Type": "application/json"})
+        out = requests.post(self.api_url, json=payload, timeout=6000, headers={"Content-Type": "application/json"})
         if out.status_code != 200:
             raise Exception(f"Request failed with code {out.status_code}: {out.text}")        
         output = out.content.decode("utf-8")
+        try:
+            full_response = json.loads(output)
+            output_text = full_response['choices'][0]['message']
+        except Exception as e:
+            raise Exception(f"Model returned unexpected format: {output}") from e
+
+        self._last_input_token_count = full_response['usage']['prompt_tokens']
+        self._last_output_token_count = full_response['usage']['completion_tokens']
         # If 'final_answer' is called, return the raw string directly
         if tools_to_call_from and len(tools_to_call_from) == 1 and tools_to_call_from[0]['function']['name'] == "final_answer":
             return ChatMessage(
@@ -242,23 +349,44 @@ class VLLMModelClient(Model):
                 ],
             )
 
-        try:
-            full_response = json.loads(output)
-            output_text = full_response['choices'][0]['message']
-        except Exception as e:
-            raise Exception(f"Model returned unexpected format: {output}") from e
-
-        # self._last_input_token_count = len(out[0].prompt_token_ids)
-        # self._last_output_token_count = len(out[0].outputs[0].token_ids)
-        return ChatMessage(
-            role=MessageRole.ASSISTANT,
-            content=output_text,
+        return ChatMessage.from_dict(
+            full_response['choices'][0]['message'],
             raw={"out": output_text, "completion_kwargs": completion_kwargs},
-            # token_usage=TokenUsage(
-            #     input_tokens=len(full_response['choices'][0].prompt_token_ids),
-            #     output_tokens=len(full_response['choices'][0].token_ids),
-            # ),
+            token_usage=TokenUsage(
+                input_tokens=full_response['usage']['prompt_tokens'],
+                output_tokens=full_response['usage']['completion_tokens'],
+            ),
         )
+
+    def _truncate_inputs(self, messages):
+        # Keep only as many tokens as fit'
+        tokens_per_message = 15 # for role, <|start|>, and <|end|>
+        if messages[0].role == 'system':
+            system_prompt = messages.pop(0)
+            user_prompt = messages.pop(0)
+            system_prompt_tokens = self.tokenizer.encode(system_prompt.content[0]['text'])
+            user_prompt_tokens = self.tokenizer.encode(user_prompt.content[0]['text'])
+        else:
+            system_prompt = None
+            user_prompt = messages.pop(0)
+            system_prompt_tokens = []
+            user_prompt_tokens = self.tokenizer.encode(user_prompt.content[0]['text'])
+        
+        num_tokens = 0
+        num_tokens += len(system_prompt_tokens) + tokens_per_message
+        num_tokens += len(user_prompt_tokens) + tokens_per_message
+        trimmed = []
+        for msg in reversed(messages):
+            msg_tokens = self.tokenizer.encode(msg.content[0]['text'])
+            if num_tokens + len(msg_tokens) + tokens_per_message <= self.max_tokens:
+                trimmed.append(msg)
+                num_tokens += len(msg_tokens) + tokens_per_message
+            else:
+                break
+        trimmed.append(user_prompt)
+        if system_prompt is not None:
+            trimmed.append(system_prompt)
+        return list(reversed(trimmed))
 
 class LlamaCPPCompVLLMatibleClient:
     def __init__(self, api_url, *kwargs):

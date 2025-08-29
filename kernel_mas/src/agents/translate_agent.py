@@ -23,12 +23,18 @@ from rich.rule import Rule
 from rich.syntax import Syntax
 from rich.live import Live
 from rich.markdown import Markdown
+import time
+import textwrap
 
 YELLOW_HEX = "#d4b702"
 
 from smolagents import (
     MultiStepAgent,
     Tool,
+    MessageRole,
+    PlanningStep,
+    TokenUsage,
+    Timing
 )
 
 from smolagents.tools import (
@@ -82,10 +88,9 @@ class TranslateAgent(MultiStepAgent):
         self.prompt_templates = prompt_templates
         self.max_tool_threads = kwargs.get("max_tool_threads", 1)
         kwargs.pop("max_tool_threads")
-        self.temperature = kwargs.get("temperature", 0.2)
-        if "temperature" in kwargs:
-            kwargs.pop("temperature")
-
+        self.temperature = kwargs.pop("temperature", 0.2)
+        self.summary_mode = kwargs.pop("summary_mode", False)
+        self.guide_json = kwargs.pop("guide_json", False)
         super().__init__(
             tools=tools,
             model=model,
@@ -109,7 +114,9 @@ class TranslateAgent(MultiStepAgent):
         # Now populate the final system prompt using the (possibly fallback) template
         system_prompt = populate_template(
             template,
-            variables={"tools": self.tools, "managed_agents": self.managed_agents},
+            variables={"tools": self.tools,
+                        "managed_agents": self.managed_agents,
+                        "custom_instructions": self.instructions},
         )
         return system_prompt
 
@@ -144,7 +151,7 @@ class TranslateAgent(MultiStepAgent):
             tool_name = tool_call.name
             tool_arguments = tool_call.arguments or {}
             if tool_name == "final_answer" and len(tool_arguments.keys()) != 1:
-                tool_arguments = {"answer": tool_arguments["content"]}
+                tool_arguments = {"answer": tool_arguments["choices"][0]['message']['content']}
             self.logger.log(
                 Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),
                 level=LogLevel.INFO,
@@ -190,8 +197,8 @@ class TranslateAgent(MultiStepAgent):
         memory_step.observations = memory_step.observations or ""
         for tool_output in [outputs[k] for k in sorted(outputs.keys())]:
             message = f"Tool call {tool_output.id}: calling '{tool_output.tool_call.name}' with arguments: {tool_output.tool_call.arguments}\n"
-            memory_step.model_output += message
-            memory_step.observations += tool_output.observation + "\n"
+            # memory_step.model_output += message #TODO maybe remove this
+            memory_step.observations += tool_output.observation + "\n" #TODO maybe make list
         memory_step.model_output = memory_step.model_output.rstrip("\n")
         memory_step.observations = (
             memory_step.observations.rstrip("\n") if memory_step.observations else memory_step.observations
@@ -201,7 +208,7 @@ class TranslateAgent(MultiStepAgent):
         """
         Perform one step in the ReAct framework: the agent thinks, acts, and observes the result.
         """
-        memory_messages = self.write_memory_to_messages(summary_mode=True)
+        memory_messages = self.write_memory_to_messages(summary_mode=self.summary_mode) # Will not save model outputs in in the input messages
         input_messages = memory_messages
         # Add new steps in logs
         memory_step.model_input_messages = input_messages
@@ -210,7 +217,9 @@ class TranslateAgent(MultiStepAgent):
             if self.stream_outputs and hasattr(self.model, "generate_stream"):
                 output_stream = self.model.generate_stream(
                     input_messages,
-                    stop_sequences=["Observation:"],
+                    # stop_sequences=["Observation:"],
+                    guided_json=self.guide_json,
+                    stop_sequences=["Observation:", "Calling tools:"],
                     tools_to_call_from=self.tools_and_managed_agents,
                 )
 
@@ -226,7 +235,9 @@ class TranslateAgent(MultiStepAgent):
             else:
                 chat_message: ChatMessage = self.model(
                     input_messages,
-                    stop_sequences=["Observation:"],
+                    # stop_sequences=["Observation:"],
+                    guided_json=self.guide_json,
+                    stop_sequences=["Observation:", "Calling tools:"],
                     tools_to_call_from=self.tools_and_managed_agents,
                     temperature=self.temperature,
                 )
@@ -243,7 +254,7 @@ class TranslateAgent(MultiStepAgent):
                 
             # Record model output
             memory_step.model_output_message = chat_message
-            memory_step.model_output = str(chat_message)
+            memory_step.model_output = chat_message.content
             memory_step.token_usage = chat_message.token_usage
         except Exception as e:
             raise AgentGenerationError(f"Error while generating output:\n{e}", self.logger) from e
@@ -257,9 +268,7 @@ class TranslateAgent(MultiStepAgent):
                     title="Output from LLM resulting parsing error:",
                     level=LogLevel.ERROR,
                 )
-                raise AgentParsingError(f"If you need to call a tool, always wrap the JSON inside <tool_call>...</tool_call> tags. \
-                                        Do not use untagged JSON arrays or unstructured output like 'Calling tools:\n[...]', \
-                                        as they are harder to parse reliably. {e}", self.logger)
+                raise AgentParsingError(f"{e}", self.logger)
         else:
             for tool_call in chat_message.tool_calls:
                 tool_call.function.arguments = parse_json_if_needed(tool_call.function.arguments)        
@@ -283,6 +292,121 @@ class TranslateAgent(MultiStepAgent):
         yield ActionOutput(
             output=final_answer,
             is_final_answer=got_final_answer,
+        )
+
+    def _generate_planning_step(
+        self, task, is_first_step: bool, step: int
+    ) -> Generator[ChatMessageStreamDelta | PlanningStep]:
+        start_time = time.time()
+        if is_first_step:
+            input_messages = [
+                ChatMessage(
+                    role=MessageRole.USER,
+                    content=[
+                        {
+                            "type": "text",
+                            "text": populate_template(
+                                self.prompt_templates["planning"]["initial_plan"],
+                                variables={"task": task, "tools": self.tools, "managed_agents": self.managed_agents},
+                            ),
+                        }
+                    ],
+                )
+            ]
+            if self.stream_outputs and hasattr(self.model, "generate_stream"):
+                plan_message_content = ""
+                output_stream = self.model.generate_stream(input_messages, stop_sequences=["<end_plan>"])  # type: ignore
+                input_tokens, output_tokens = 0, 0
+                with Live("", console=self.logger.console, vertical_overflow="visible") as live:
+                    for event in output_stream:
+                        if event.content is not None:
+                            plan_message_content += event.content
+                            live.update(Markdown(plan_message_content))
+                            if event.token_usage:
+                                output_tokens += event.token_usage.output_tokens
+                                input_tokens = event.token_usage.input_tokens
+                        yield event
+            else:
+                plan_message = self.model(input_messages, stop_sequences=["<end_plan>"])
+                plan_message_content = plan_message.content
+                input_tokens, output_tokens = (
+                    (
+                        plan_message.token_usage.input_tokens,
+                        plan_message.token_usage.output_tokens,
+                    )
+                    if plan_message.token_usage
+                    else (None, None)
+                )
+            plan = textwrap.dedent(
+                f"""Here are the facts I know and the plan of action that I will follow to solve the task:\n```\n{plan_message_content}\n```"""
+            )
+        else:
+            # Summary mode removes the system prompt and previous planning messages output by the model.
+            # Removing previous planning messages avoids influencing too much the new plan.
+            memory_messages = self.write_memory_to_messages(summary_mode=True)
+            plan_update_pre = ChatMessage(
+                role=MessageRole.SYSTEM,
+                content=[
+                    {
+                        "type": "text",
+                        "text": populate_template(
+                            self.prompt_templates["planning"]["update_plan_pre_messages"], variables={"task": task}
+                        ),
+                    }
+                ],
+            )
+            plan_update_post = ChatMessage(
+                role=MessageRole.USER,
+                content=[
+                    {
+                        "type": "text",
+                        "text": populate_template(
+                            self.prompt_templates["planning"]["update_plan_post_messages"],
+                            variables={
+                                "task": task,
+                                "tools": self.tools,
+                                "managed_agents": self.managed_agents,
+                                "remaining_steps": (self.max_steps - step),
+                            },
+                        ),
+                    }
+                ],
+            )
+            input_messages = [plan_update_pre] + memory_messages + [plan_update_post]
+            if self.stream_outputs and hasattr(self.model, "generate_stream"):
+                plan_message_content = ""
+                input_tokens, output_tokens = 0, 0
+                with Live("", console=self.logger.console, vertical_overflow="visible") as live:
+                    for event in self.model.generate_stream(
+                        input_messages,
+                        stop_sequences=["<end_plan>"],
+                    ):  # type: ignore
+                        if event.content is not None:
+                            plan_message_content += event.content
+                            live.update(Markdown(plan_message_content))
+                            if event.token_usage:
+                                output_tokens += event.token_usage.output_tokens
+                                input_tokens = event.token_usage.input_tokens
+                        yield event
+            else:
+                plan_message = self.model(input_messages, stop_sequences=["<end_plan>"])
+                plan_message_content = plan_message.content
+                if plan_message.token_usage is not None:
+                    input_tokens, output_tokens = (
+                        plan_message.token_usage.input_tokens,
+                        plan_message.token_usage.output_tokens,
+                    )
+            plan = textwrap.dedent(
+                f"""I still need to solve the task I was given:\n```\n{self.task}\n```\n\nHere are the facts I know and my new/updated plan of action to solve the task:\n```\n{plan_message_content}\n```"""
+            )
+        log_headline = "Initial plan" if is_first_step else "Updated plan"
+        self.logger.log(Rule(f"[bold]{log_headline}", style="orange"), Text(plan), level=LogLevel.INFO)
+        yield PlanningStep(
+            model_input_messages=input_messages,
+            plan=plan,
+            model_output_message=ChatMessage(role=MessageRole.ASSISTANT, content=plan_message_content),
+            token_usage=TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+            timing=Timing(start_time=start_time, end_time=time.time()),
         )
 
     def _execute_step(self, task: str, memory_step: ActionStep):
