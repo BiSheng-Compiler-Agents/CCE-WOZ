@@ -68,11 +68,16 @@ class CCECTool(Tool):
     def compile(cce_file: str, **kwargs) -> Dict:
         logger.info(f'Compiling file: {cce_file}...')
 
+        cce_code = ""
+        with open(cce_file, 'r') as f:
+            main_cce_code = f.read()
+
         # --------- Prepare the compiler command ---------
         command = ['ccec'] 
         flags = kwargs.get('compiler_flags', None)
         macros = kwargs.get('macros', None) 
         includes = kwargs.get('includes', None)
+        custom_includes = kwargs.get('custom_includes', None)
         source_file = [cce_file]
         output_file = cce_file.replace('.cce', '.o')
         if flags is not None:
@@ -83,6 +88,16 @@ class CCECTool(Tool):
         if includes is not None:
             for inc in includes:
                 command.extend(['-I', inc])
+        if custom_includes is not None:
+            for cinc in custom_includes:
+                with open(cinc, 'r') as f:
+                    custom_code = f.read()
+                cce_code += custom_code + "\n"
+        cce_code += main_cce_code
+
+        with open(cce_file, 'w') as f:
+            f.write(cce_code)
+                        
         command.extend(source_file)
         command.extend(['-o', output_file])
 
@@ -108,3 +123,4 @@ class CCECTool(Tool):
         logger.info(f'Compiling file: {cce_file} successfully completed.')
 
         return compile_result
+

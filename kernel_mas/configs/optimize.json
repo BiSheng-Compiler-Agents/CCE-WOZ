@@ -44,7 +44,8 @@
                                     "--cce-auto-sync",
                                     "-mllvm", "-api-deps-filter"],
                                     "includes": ["/usr/include/c++/12",
-                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                    "/usr/include/x86_64-linux-gnu/c++/12"],
+                                    "custom_includes": ["/home/s00929845/Codes/t-llm-compiler/kernel_mas/kernels/custom_cce_kernels/expf.cce"]
                                 }
                             }
                         },
@@ -75,7 +76,8 @@
                                     "--cce-auto-sync",
                                     "-mllvm", "-api-deps-filter"],
                                     "includes": ["/usr/include/c++/12",
-                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                    "/usr/include/x86_64-linux-gnu/c++/12"],
+                                    "custom_includes": ["/home/s00929845/Codes/t-llm-compiler/kernel_mas/kernels/custom_cce_kernels/expf.cce"]
                                 },
                                 "gpp_flags": {
                                     "compiler_flags": ["-O2"],

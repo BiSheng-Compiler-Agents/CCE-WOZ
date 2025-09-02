@@ -250,6 +250,7 @@ managed_agent:
         13. Define float scalar variables as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
         14. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
         15. You sould use the optimizer agent to optimize the performance of your translated code.  
+        16. You can perform expf operation using instruction `scalar_expf`.
         If you fail to follow any of the rules, the answer will be considered invalid.
         For example your kernel code should look like:
         extern "C" __global__ [aicore] kernel_name(input arguments){
