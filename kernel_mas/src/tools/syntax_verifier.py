@@ -89,7 +89,7 @@ class CCECTool(Tool):
         # --------- Invoke the compiler with the command prepared above ---------
         logger.info(f"Compiling with command: {command}")
         try:
-            process = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            process = subprocess.run(command, capture_output=True, text=True, timeout=30)
             status = process.returncode == 0
             compiler_stdout = process.stdout
             compiler_stderr = process.stderr

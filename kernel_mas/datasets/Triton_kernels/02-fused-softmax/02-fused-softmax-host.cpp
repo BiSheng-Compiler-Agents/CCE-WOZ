@@ -48,7 +48,7 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     CHECK(rtDeviceReset(0));
     CHECK(rtSetDevice(0));
 
-    auto binary_data = readFile<char>("./softmax_vector_mn.o");
+    auto binary_data = readFile<char>("./02-fused-softmax.o");
     rtDevBinary_t binary;
     binary.magic = RT_DEV_BINARY_MAGIC_ELF;
     binary.version = 0;
@@ -59,7 +59,7 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     CHECK(rtDevBinaryRegister(&binary, &binHandle));
 
     std::shared_ptr<int> funcHandle = std::make_shared<int>();
-    CHECK(rtFunctionRegister(binHandle, (void*)(funcHandle.get()), "vectorized_softmax_kernel", "vectorized_softmax_kernel", 0));
+    CHECK(rtFunctionRegister(binHandle, (void*)(funcHandle.get()), "softmax_kernel", "softmax_kernel", 0));
 
     // === Create stream ===
     rtStream_t stream = nullptr;
@@ -81,7 +81,7 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     // === Kernel launch ===
     uint32_t m_arg = M;
     uint32_t n_arg = N;
-    void *args[] = {x_dev, y_dev, (void*)m_arg, (void*)n_arg};
+    void *args[] = {x_dev, y_dev, (void*)m_arg, (void*)n_arg, (void*)n_arg, (void*)n_arg};
 
     CHECK(rtKernelLaunch((void*)funcHandle.get(), M, args, sizeof(args), nullptr, stream));
     CHECK(rtStreamSynchronize(stream));

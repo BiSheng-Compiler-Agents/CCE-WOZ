@@ -1,0 +1,196 @@
+{
+    "name": "Manager Agent",
+    "class": "ToolCalling",
+    "params": {
+        "model": {
+            "name": "Manager Agent Model",
+            "class": "LiteLLMv2",
+            "params": {
+                "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+                "api_base": "http://localhost:3261",
+                "num_ctx": 30000,
+                "temperature": 0.6,
+                "top_p": 0.95
+            }
+        },
+        "tools": [],
+        "managed_agents": [
+            {
+                "name": "Translator Agent",
+                "class": "ToolCalling",
+                "params": {
+                    "model": {
+                    "name": "Translator Agent Model",
+                    "class": "LiteLLMv2",
+                    "params": {
+                        "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+                        "api_base": "http://localhost:3261",
+                        "num_ctx": 30000,
+                        "temperature": 0.6,
+                        "top_p": 0.95
+                        }   
+                    },
+                    "tools": [
+                        {
+                            "name": "CCEC Tool",
+                            "class": "CCEC",
+                            "params": { 
+                                "compiler_options" : {
+                                    "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+                                    "--cce-aicore-arch=dav-m300",
+                                    "-mllvm", "-cce-aicore-function-stack-size=16000",
+                                    "-mllvm", "-cce-aicore-fp-ceiling=2",
+                                    "-mllvm", "-cce-aicore-record-overflow=false",
+                                    "--cce-auto-sync",
+                                    "-mllvm", "-api-deps-filter"],
+                                    "includes": ["/usr/include/c++/12",
+                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                }
+                            }
+                        }
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [
+                        {
+                            "name": "Compilation & Correctness",
+                            "function": "is_compiled_correct",
+                            "params": {
+                                "cce_flags": {
+                                    "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+                                    "--cce-aicore-arch=dav-m300",
+                                    "-mllvm", "-cce-aicore-function-stack-size=16000",
+                                    "-mllvm", "-cce-aicore-fp-ceiling=2",
+                                    "-mllvm", "-cce-aicore-record-overflow=false",
+                                    "--cce-auto-sync",
+                                    "-mllvm", "-api-deps-filter"],
+                                    "includes": ["/usr/include/c++/12",
+                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                },
+                                "gpp_flags": {
+                                    "compiler_flags": ["-O2"],
+                                    "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+                                    "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                                    "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+                                    "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+                                },
+                                "check_correctness": true,
+                                "agent": "translator"
+                            }
+                        }
+                    ],
+                    "prompt": "optimize/translate",
+                    "name": "translator",
+                    "description": "This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations."
+                }
+            },
+            {
+                "name": "Optimizer Agent",
+                "class": "ToolCalling",
+                "params": {
+                    "model": {
+                    "name": "Optimizer Agent Model",
+                    "class": "LiteLLMv2",
+                    "params": {
+                        "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+                        "api_base": "http://localhost:3261",
+                        "num_ctx": 30000,
+                        "temperature": 0.6,
+                        "top_p": 0.95
+                        }   
+                    },
+                    "tools": [
+                        {
+                            "name": "CCEC Tool",
+                            "class": "CCEC",
+                            "params": { 
+                                "compiler_options" : {
+                                    "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+                                    "--cce-aicore-arch=dav-m300",
+                                    "-mllvm", "-cce-aicore-function-stack-size=16000",
+                                    "-mllvm", "-cce-aicore-fp-ceiling=2",
+                                    "-mllvm", "-cce-aicore-record-overflow=false",
+                                    "--cce-auto-sync",
+                                    "-mllvm", "-api-deps-filter"],
+                                    "includes": ["/usr/include/c++/12",
+                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                }
+                            }
+                        }     
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [
+                        {
+                            "name": "Compilation & Correctness",
+                            "function": "is_compiled_correct",
+                            "params": {
+                                "cce_flags": {
+                                    "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+                                    "--cce-aicore-arch=dav-m300",
+                                    "-mllvm", "-cce-aicore-function-stack-size=16000",
+                                    "-mllvm", "-cce-aicore-fp-ceiling=2",
+                                    "-mllvm", "-cce-aicore-record-overflow=false",
+                                    "--cce-auto-sync",
+                                    "-mllvm", "-api-deps-filter"],
+                                    "includes": ["/usr/include/c++/12",
+                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                },
+                                "gpp_flags": {
+                                    "compiler_flags": ["-O2"],
+                                    "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+                                    "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                                    "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                                    "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+                                    "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+                                },
+                                "check_correctness": true,
+                                "agent": "optimizer"
+                            }
+                        }
+                    ],
+                    "prompt": "optimize/optimizer",
+                    "name": "optimizer",
+                    "description": "This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them."
+                }
+            }
+        ],
+        "final_answer_checks": [
+            {
+                "name": "Compilation & Correctness",
+                "function": "is_compiled_correct",
+                "params": {
+                    "cce_flags": {
+                        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+                        "--cce-aicore-arch=dav-m300",
+                        "-mllvm", "-cce-aicore-function-stack-size=16000",
+                        "-mllvm", "-cce-aicore-fp-ceiling=2",
+                        "-mllvm", "-cce-aicore-record-overflow=false",
+                        "--cce-auto-sync",
+                        "-mllvm", "-api-deps-filter"],
+                        "includes": ["/usr/include/c++/12",
+                        "/usr/include/x86_64-linux-gnu/c++/12"]
+                    },
+                    "gpp_flags": {
+                        "compiler_flags": ["-O2"],
+                        "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+                        "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                        "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+                        "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+                    },
+                    "check_correctness": true,
+                    "agent": null
+                }
+            }
+        ],
+        "prompt": "optimize/manager",
+        "name": null,
+        "description": null
+  }
+}
