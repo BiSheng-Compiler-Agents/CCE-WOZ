@@ -7,9 +7,10 @@
             "class": "LiteLLMv2",
             "params": {
                 "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
-                "api_base": "http://localhost:3261",
+                "api_base": "http://localhost:3260",
                 "num_ctx": 30000,
                 "temperature": 0.6,
+                "request_timeout": 1800,
                 "top_p": 0.95
             }
         },
@@ -20,14 +21,15 @@
                 "class": "ToolCalling",
                 "params": {
                     "model": {
-                    "name": "Translator Agent Model",
-                    "class": "LiteLLMv2",
-                    "params": {
-                        "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
-                        "api_base": "http://localhost:3261",
-                        "num_ctx": 30000,
-                        "temperature": 0.6,
-                        "top_p": 0.95
+                        "name": "Translator Agent Model",
+                        "class": "LiteLLMv2",
+                        "params": {
+                            "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+                            "api_base": "http://localhost:3260",
+                            "num_ctx": 30000,
+                            "temperature": 0.6,
+                            "request_timeout": 1800,
+                            "top_p": 0.95
                         }   
                     },
                     "tools": [
@@ -44,7 +46,8 @@
                                     "--cce-auto-sync",
                                     "-mllvm", "-api-deps-filter"],
                                     "includes": ["/usr/include/c++/12",
-                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                    "/usr/include/x86_64-linux-gnu/c++/12"],
+                                    "custom_includes": ["/home/s00929845/Codes/t-llm-compiler/kernel_mas/kernels/custom_cce_kernels/expf.cce"]
                                 }
                             }
                         }
@@ -64,7 +67,8 @@
                                     "--cce-auto-sync",
                                     "-mllvm", "-api-deps-filter"],
                                     "includes": ["/usr/include/c++/12",
-                                    "/usr/include/x86_64-linux-gnu/c++/12"]
+                                    "/usr/include/x86_64-linux-gnu/c++/12"],
+                                    "custom_includes": ["/home/s00929845/Codes/t-llm-compiler/kernel_mas/kernels/custom_cce_kernels/expf.cce"]
                                 },
                                 "gpp_flags": {
                                     "compiler_flags": ["-O2"],
@@ -95,9 +99,10 @@
                     "class": "LiteLLMv2",
                     "params": {
                         "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
-                        "api_base": "http://localhost:3261",
+                        "api_base": "http://localhost:3260",
                         "num_ctx": 30000,
                         "temperature": 0.6,
+                        "request_timeout": 1800,
                         "top_p": 0.95
                         }   
                     },

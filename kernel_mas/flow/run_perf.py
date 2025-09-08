@@ -85,7 +85,7 @@ def main(args):
                 # must be called after is_compilable or the compiled binary of CCE kernel will not be there
                 total_execution_time = 0
                 for i in range(args.num_runs):
-                    _, execution_time = is_correct(temp_path, config["gpp_flags"])
+                    _, execution_time = is_correct(temp_path, args.experiment, config["gpp_flags"])
                     run_times[i] = execution_time
                 avg_run_time = np.array(run_times).mean()
                 std_run_time = np.array(run_times).std()

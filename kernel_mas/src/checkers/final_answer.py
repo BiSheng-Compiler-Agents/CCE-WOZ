@@ -28,8 +28,13 @@ def is_compilable(cce_file: str, cce_flags: Dict) -> bool:
     
     return True
 
-def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
+def is_correct(output_dir: str, experiment: str, gpp_flags: Dict) -> Tuple[bool, float]:
     logger.info("Checking correctness of final answer...")
+
+    # Check for experiment name existing
+    if len(experiment) == 0:
+        logger.error(f'Experiment name cannot be empty');
+        raise Exception('Experiment name cannot be empty!')
 
     # Set up ssh client to the Davinci board
     logger.info("Connecting to the Davinci board...")
@@ -40,12 +45,36 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
 
     # Set up sftp client for transfering files to Davinci board
     logger.info(f"Transfering files at {output_dir} to the Davinci board...")
+
+    # Now enter experiment folder.
+    try:
+        command = f'ls Kernel_MAS/{experiment}'
+        stdin, stdout, stderr = ssh.exec_command(command, timeout=60)
+        exit_status = stdout.channel.recv_exit_status()
+        error = stderr.read().decode().strip()
+        host_code_log = stdout.read().decode().strip() 
+        logger.info("Folder check response...\n")
+        if exit_status == 0:
+            rmdir_command = f'rm -rf Kernel_MAS/{experiment}';
+            logger.info(f'Deleting directory Kernel_MAS/{experiment}')
+            stdin, stdout, stderr = ssh.exec_command(rmdir_command, timeout=60)
+        mkdir_command = f'mkdir Kernel_MAS/{experiment}';
+        logger.info(f'Creating directory Kernel_MAS/{experiment}')
+        stdin, stdout, stderr = ssh.exec_command(mkdir_command, timeout=60)
+        
+    except TimeoutError:
+        logger.error('Command execution took longer than 60s!')
+        raise Exception('Command execution took longer than 60s!')
+
     sftp = ssh.open_sftp()
     try:
-        sftp.chdir(os.path.join('Kernel_MAS'))
+        epath = f'Kernel_MAS/{experiment}'
+        logger.info(f'Entering folder {epath}')
+        sftp.chdir(os.path.join(f'Kernel_MAS/{experiment}'))
     except IOError:
-        sftp.mkdir(os.path.join('Kernel_MAS'))
-        sftp.chdir(os.path.join('Kernel_MAS'))
+        logger.error('Experiment directory did not exist!')
+        raise Exception('Experiment directory did not exist or failed to be created!')
+        
     sftp_file_transfer(sftp, output_dir)
     sftp.close()
     logger.info(f"Transfering files at {output_dir} to the Davinci board successfully completed.")
@@ -78,7 +107,7 @@ def is_correct(output_dir: str, gpp_flags: Dict) -> Tuple[bool, float]:
     gpp_command = ' '.join(gpp_command)
 
     bash_path = os.path.join(os.environ['CANN_PATH'], 'latest/bin/setenv.bash')
-    command = f'source {bash_path} && cd Kernel_MAS && {gpp_command} && ./a.out'
+    command = f'source {bash_path} && cd Kernel_MAS/{experiment} && {gpp_command} && ./a.out'
     logger.info("Executing command in the Davinci board...")
     logger.info("Content of the command:")
     logger.info(command)
@@ -153,7 +182,7 @@ def is_compiled_correct(final_answer: str, agent_memory,
 
         # Check if kernel code output is correct 
         if check_correctness:
-            is_correct(temp_path, gpp_flags)
+            is_correct(temp_path, experiment, gpp_flags)
             logger.info("Code is compiled and its output is correct!")
     except Exception as e:
         raise Exception(e)

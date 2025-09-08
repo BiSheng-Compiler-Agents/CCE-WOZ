@@ -104,14 +104,14 @@ class CCECTool(Tool):
         # --------- Invoke the compiler with the command prepared above ---------
         logger.info(f"Compiling with command: {command}")
         try:
-            process = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            process = subprocess.run(command, capture_output=True, text=True, timeout=120)
             status = process.returncode == 0
             compiler_stdout = process.stdout
             compiler_stderr = process.stderr
         except subprocess.TimeoutExpired as e:
             status = False
             compiler_stdout = ""
-            compiler_stderr = "Compiler invocation timed out after 10 seconds"
+            compiler_stderr = "Compiler invocation timed out after 120 seconds"
 
         # --------- Prepare the compilation result ---------
         compile_result = {

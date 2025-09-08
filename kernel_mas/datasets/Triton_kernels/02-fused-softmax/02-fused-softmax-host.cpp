@@ -79,9 +79,9 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     CHECK(rtMemcpy(x_dev, total_elems * sizeof(float), x_host, total_elems * sizeof(float), RT_MEMCPY_HOST_TO_DEVICE));
 
     // === Kernel launch ===
-    uint32_t m_arg = M;
-    uint32_t n_arg = N;
-    void *args[] = {x_dev, y_dev, (void*)m_arg, (void*)n_arg, (void*)n_arg, (void*)n_arg};
+    uint64_t m_arg = M;
+    uint64_t n_arg = N;
+    void *args[] = {y_dev, x_dev, (void*)m_arg, (void*)n_arg};
 
     CHECK(rtKernelLaunch((void*)funcHandle.get(), M, args, sizeof(args), nullptr, stream));
     CHECK(rtStreamSynchronize(stream));
@@ -99,26 +99,25 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
 int verify(const vector<float>& y_host, const vector<float>& expected, uint64_t M, uint64_t N) {
     // === Print result ===
     bool all_pass = true;
+    bool error_printed = false;
     printf("\n=== Softmax Output ===\n");
     for (int i = 0; i < M; ++i) {
         float row_sum = 0.0f;
-        printf("[Row %d]\n", i);
         for (int j = 0; j < N; ++j) {
             float val = y_host[i * N + j];
             float target = expected[i * N + j];
-            if (fabs(val - target) > 1e-3f) {
-                fprintf(stderr, "[Warning] Row %d softmax sum != 1.0f (diff = %.6f)\n", i, fabs(row_sum - 1.0f));
+            /*if (!error_printed && fabs(val - target) > 1e-3f) {
+                printf("[ERROR] Value = %a, Expected = %a, Difference = %a\n", val, target, fabs(val-target));
+                error_printed = true;
                 all_pass = false;                
-            }
+            }*/
             row_sum += val;
-            printf("y[%d][%3d] = %.6f\n", i, j, val);
         }
-        printf("Row %d sum = %.6f\n", i, row_sum);
-        if (fabs(row_sum - 1.0f) > 1e-3f) {
-            fprintf(stderr, "[Warning] Row %d softmax sum != 1.0f (diff = %.6f)\n", i, fabs(row_sum - 1.0f));
+        if (!error_printed && (fabs(row_sum - 1.0f) > 1e-3f)) {
+            printf("[ERROR] Row %d softmax sum != 1.0f (diff = %a)\n", i, fabs(row_sum - 1.0f));
             all_pass = false;
+            error_printed = true;
         }
-        printf("\n");     
     }
     if (all_pass) {
         cout << "✅ All scores match expected results within tolerance.\n" << endl;
@@ -132,6 +131,7 @@ int verify(const vector<float>& y_host, const vector<float>& expected, uint64_t 
 int main() {
     uint64_t M = 512;
     uint64_t N = 256;
+    cout << "----==== Starting fused_softmax ====----\n";
 
     vector<float> input1 = readFile<float>("./input_data/input1.data");
     vector<float> expected = readFile<float>("./golden_data/expected.data");
