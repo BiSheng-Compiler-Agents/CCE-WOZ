@@ -330,15 +330,21 @@ managed_agent:
                 - Do not skip vcmax or vcadd.
                 - Do not skip mem_bar(VST_VLD).
                 - Do not perform reductions directly on GM memory. All reductions must be done in UB.
-        22. **vlds/vsts parameter requirements**:
+        22. **vlds function requirements**:
             - Base address must be stored in shared registers before __VEC_SCOPE__
-            - The **first parameter** of `vlds` must be a **vector register** (e.g., `vector_f32`)
-            - The **first parameter** of `vsts` must be a **vector register** 
+            - The **first parameter** of `vlds` must be a **vector register** to which data is loaded (e.g., `vector_f32`)
             - The **second parameter** must be **base_ptr+offset**
             - The **third parameter** must be 0
             - The **last parameter** must be "NORM"
-            - **Incorrect**: `vlds(scalar_var, ...)` or `vsts(scalar_var, ...)`
-            - **Correct**: `vlds(vector_reg, ...)` and `vsts(vector_reg, ...)`
+            - **Correct format**: `vlds(vector_reg, base_ptr+offset, 0, NORM);`
+
+        23. **vsts function requirements**:
+            - Base address must be stored in shared registers before __VEC_SCOPE__
+            - The **first parameter** of `vsts` must be a **vector register** to be stored in a buffer 
+            - The **second parameter** must be **base_ptr+offset**
+            - The **third parameter** must be 0
+            - The **last parameter** must be "NORM"
+            - **Correct format**: `vsts(vector_reg, base_ptr+offset, 0, NORM);`
 
         24. **Vector register declaration requirements**:
             - Always declare vector registers with proper types before using in `vlds/vsts`
@@ -433,7 +439,7 @@ managed_agent:
                         vector_f32 vreg_x;
                         vector_f32 vreg_xq;
                         preg = plt_b32(sreg_inner_base, POST_UPDATE);
-                        vlds(vreg_x, data_in, j*VL_t, NORM);
+                        vlds(vreg_x, data_in + j*VL_t, 0, NORM);
                         vmul(vreg_xq, vreg_x, vreg_x, preg, MODE_ZEROING);
                         vadd(vreg_sum, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
                     }
@@ -457,11 +463,11 @@ managed_agent:
                         vector_f32 vreg_wt;
                         preg = plt_b32(sreg_inner_base, POST_UPDATE);
                         
-                        vlds(vreg_x, data_in, j*VL_t, NORM);
-                        vlds(vreg_wt, data_wt, j*VL_t, NORM);
+                        vlds(vreg_x, data_in + j*VL_t, 0, NORM);
+                        vlds(vreg_wt, data_wt + j*VL_t, 0, NORM);
                         vdiv(vreg_norm, vreg_x, vreg_rms_full, preg, MODE_ZEROING);
                         vmul(vreg_norm, vreg_norm, vreg_wt, preg, MODE_ZEROING);
-                        vsts(vreg_norm, output, j*VL_t, NORM_B32, preg);
+                        vsts(vreg_norm, output + j*VL_t, 0, NORM_B32, preg);
                     }
                 }    
                 set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
