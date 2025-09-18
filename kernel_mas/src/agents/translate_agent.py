@@ -150,7 +150,9 @@ class TranslateAgent(MultiStepAgent):
         def process_single_tool_call(tool_call: ToolCall) -> ToolOutput:
             tool_name = tool_call.name
             tool_arguments = tool_call.arguments or {}
-            if tool_name == "final_answer" and len(tool_arguments.keys()) != 1:
+            if tool_name == "final_answer" and \
+                isinstance(tool_arguments, dict) and \
+                len(tool_arguments.keys()) != 1:
                 tool_arguments = {"answer": tool_arguments["choices"][0]['message']['content']}
             self.logger.log(
                 Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),

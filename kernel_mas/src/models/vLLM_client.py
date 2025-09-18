@@ -46,6 +46,7 @@ class VLLMModelClient(Model):
     def __init__(
         self,
         api_base: str,
+        model_path: str,
         **kwargs
     ):
         super().__init__(**kwargs)
@@ -57,6 +58,9 @@ class VLLMModelClient(Model):
         self.model_id = api_base
         self.api_url = api_base
         self.kwargs = kwargs
+        self.tokenizer = AutoTokenizer.from_pretrained(model_path)
+        self.temperature = kwargs.get('temperature', 0.2)
+        self.top_p = kwargs.get('top_p', 0.95)
         self.max_completion_tokens = kwargs.get('max_completion_tokens', 3000)
         self.max_model_len = kwargs.get('max_model_len', 30000)
         self.max_tokens = self.max_model_len - self.max_completion_tokens  # leave some room for response
@@ -295,11 +299,12 @@ class VLLMModelClient(Model):
         **kwargs,
     ) -> ChatMessage:
         import requests
-        # messages = self._truncate_inputs(messages)
+        messages = self._truncate_inputs(messages)
         completion_kwargs = self._prepare_completion_kwargs(
             messages=messages,
             stop_sequences=stop_sequences,
             grammar=grammar,
+
             flatten_messages_as_text=True,
             **kwargs,
         )
@@ -314,9 +319,9 @@ class VLLMModelClient(Model):
         payload = {
             "messages": messages,
             "stop": stop_sequences,
-            "max_completion_tokens": self.max_completion_tokens,
-            "temperature": kwargs.get("temperature", 0.2),
-            "top_p": kwargs.get("top_p", 0.9),
+            "max_tokens": self.max_completion_tokens,
+            "temperature": self.temperature,
+            "top_p": self.top_p,
             "guided_json": json_schema,
             "truncate_prompt_tokens": self.max_tokens
         }
@@ -360,7 +365,7 @@ class VLLMModelClient(Model):
 
     def _truncate_inputs(self, messages):
         # Keep only as many tokens as fit'
-        tokens_per_message = 15 # for role, <|start|>, and <|end|>
+        tokens_per_message = 3 # for role, <|start|>, and <|end|>
         if messages[0].role == 'system':
             system_prompt = messages.pop(0)
             user_prompt = messages.pop(0)

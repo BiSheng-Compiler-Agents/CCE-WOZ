@@ -1,0 +1,64 @@
+max: |-
+  Instruction Syntax:
+    - Xd = max(Xn, Xm)
+  Function Description:
+    - This instruction compares two numbers in Xn and Xm, and then writes the largest number to Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+    - Xm:
+      - Xm is the second source operand.
+
+exp: |-
+  Instruction Syntax:
+    - Xd = scalar_expf(Xn)
+  Function Description:
+    - This instruction calculates the exponential of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+
+expf: |-
+  Instruction Syntax:
+    - Xd = scalar_expf(Xn)
+  Function Description:
+    - This instruction calculates the exponential of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+
+log: |-
+  Instruction Syntax:
+    - Xd = scalar_logf(Xn)
+  Function Description:
+    - This instruction calculates the logarithm of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+
+logf: |-
+  Instruction Syntax:
+    - Xd = scalar_logf(Xn)
+  Function Description:
+    - This instruction calculates the logarithm of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+
+exp2f: |-
+  Instruction Syntax:
+    - Xd = exp2f(Xn)
+  Function Description:
+    - This instruction calculates the 2^x of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+
+exp2: |-
+  Instruction Syntax:
+    - Xd = exp2f(Xn)
+  Function Description:
+    - This instruction calculates the 2^x of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.

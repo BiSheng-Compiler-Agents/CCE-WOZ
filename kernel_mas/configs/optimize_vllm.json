@@ -6,7 +6,12 @@
             "name": "Manager Agent Model",
             "class": "VLLM",
             "params": {
-                "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions"
+                "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
+                "max_completion_tokens": 10000,
+                "max_model_len": 130000,
+                "temperature": 0.6,
+                "top_p": 0.95,
+                "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct/"
             }
         },
         "tools": [],
@@ -19,7 +24,12 @@
                     "name": "Translator Agent Model",
                     "class": "VLLM",
                     "params": {
-                        "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions"
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
+                            "max_completion_tokens": 10000,
+                            "max_model_len": 130000,
+                            "temperature": 0.6,
+                            "top_p": 0.95,
+                            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct/"
                         }   
                     },
                     "tools": [
@@ -40,7 +50,25 @@
                                     "custom_includes": ["/home/s00929845/Codes/t-llm-compiler/kernel_mas/kernels/custom_cce_kernels/expf.cce"]
                                 }
                             }
-                        }           
+                        },
+                        {
+                            "name": "Example Retriever Tool",
+                            "class": "ExampleRetriever",
+                            "params": { 
+                                "doc_paths": [
+                                    "translator_cce_kernels.jsonl"
+                                ],
+                                "split": false,
+                                "topk": 1
+                            }
+                        },
+                        {                            
+                            "name": "Instruction Retriever Tool",
+                            "class": "InstructionRetriever",
+                            "params": { 
+                                "doc_path": "scalar_instructions.yaml"
+                            }
+                        }  
                     ],
                     "managed_agents": [],
                     "final_answer_checks": [
@@ -76,9 +104,9 @@
                         }
                     ],
                     "max_tool_threads": 1,
-                    "temperature": 0.6,
-                    "guide_json": false,
+                    "guide_json": true,
                     "summary_mode": false,
+                    "max_steps": 100,
                     "prompt": "optimize/translate",
                     "name": "translator",
                     "description": "This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations."
@@ -92,11 +120,12 @@
                     "name": "Optimizer Agent Model",
                     "class": "VLLM",
                     "params": {
-                        "model_id": "ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
-                        "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
-                        "num_ctx": 30000,
-                        "temperature": 0.6,
-                        "top_p": 0.95
+                            "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
+                            "max_completion_tokens": 10000,
+                            "max_model_len": 130000,
+                            "temperature": 0.6,
+                            "top_p": 0.95,
+                            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct/"
                         }   
                     },
                     "tools": [
@@ -116,7 +145,30 @@
                                     "/usr/include/x86_64-linux-gnu/c++/12"]
                                 }
                             }
-                        }     
+                        },
+                        {                            
+                            "name": "Example Retriever Tool",
+                            "class": "ExampleRetriever",
+                            "params": { 
+                                "doc_paths": [
+                                    "optimizer_cce_kernels.jsonl"
+                                ],
+                                "split": true,
+                                "language": "cpp",
+                                "retriever": "ensemble",
+                                "chunk_size": 1000,
+                                "chunk_overlap": 20,
+                                "topk": 3
+                            }
+                        },
+                        {                            
+                            "name": "Instruction Retriever Tool",
+                            "class": "InstructionRetriever",
+                            "params": { 
+                                "doc_path": "vector_instructions.yaml"
+                            }
+                        }
+     
                     ],
                     "managed_agents": [],
                     "final_answer_checks": [
@@ -151,9 +203,9 @@
                         }
                     ],
                     "max_tool_threads": 1,
-                    "temperature": 0.6,
-                    "guide_json": false,
+                    "guide_json": true,
                     "summary_mode": false,
+                    "max_steps": 100,
                     "prompt": "optimize/optimizer",
                     "name": "optimizer",
                     "description": "This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them."
@@ -192,9 +244,9 @@
             }
         ],
         "max_tool_threads": 1,
-        "temperature": 0.6,
-        "guide_json": false,
+        "guide_json": true,
         "summary_mode": false,
+        "max_steps": 100,
         "prompt": "optimize/manager",
         "name": null,
         "description": null

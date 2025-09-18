@@ -1,0 +1,361 @@
+vlds: |-
+  Instruction Syntax:
+    - VLDS Vd, [Sn], Sm, #dist, #p
+  Function Description:
+    - Vector aligned Load Instruction with offset from Shared Register.
+    - This instruction loads a vector data into the destination vector register Vd.
+    - Sn specifies the base address and Sm specifies the offset.
+    - #p is the post-update enable control.
+    - If #p=1 Source address will be Sn, and Sn will be updated to Sn+Sm after loading.
+    - If #p=0 Source address will be Sn+Sm, and Sn will remain the same after loading.
+    - The data distribution is the destination vector address in defined by parameter #dist. 
+    - For #dist = {bdintlv, dintlv}, 2 destination register Vd and V[d+1] are needed, hence Vd must be even registers (V0, V2, …, V14). 
+    - For #dist = {ds, bdintlv, dintlv}, 2*VL continuous data are loaded.
+  Parameter Description:
+    - Vd:
+      - Is the destination Vector Register name.
+    - Sn:
+      - Is the source Shared register name, holding the base source address. 
+      - Sn is a 32-bit unsigned address.
+      - If #p=0, its ID must be even in S0~S63, or any number between S64~S95.
+      - If #p=1, its ID must be any number between S64~S95.
+    - Sm:
+      - Is the source shared Register name, holding the address offset in unit of Byte.
+      - Sm is a 32-bit signed offset, its ID must be even in S0~S63, or any number between S64~S95
+    - #dist Is the 5-bit destination data distribution.
+    - #p Is the post update enable bit.
+
+vsts: |-
+  Instruction Syntax:
+    - VSTS Vd, [Sn], Sm, #dist, Pg, #p
+  Function Description:
+    - Vector Store Instruction with offset from shared register.
+    - Sn specifies the base address and Sm specifies the offset.
+    - #p is the post-update enable control.
+    - If #p=1, destination address will be Sn, and Sn will be updated to Sn+Sm after storing.
+    - If #p=0, destination address will be Sn+Sm, and Sn will remain the same after loading.
+    - For #dist = {intlv_b8, intlv_b16}, 2 source register Vd and V[d+1] are needed, hence Vd must be even registers (V0, V2, …, V14). 
+    - The actual accessing address [Sn] + Sm should be 32B aligned by default. It differs a little bit for different #dist parameters.
+  Parameter Description
+    - Vd:
+      - Is the source Vector Register name
+    - Sn:
+      - Is the source Shared register name, holding the base source address. 
+      - If #p=0, its ID must be even in S0~S63, or any number between S64~S95
+      - If #p=1, its ID must be any number between S64~S95
+      - If #p=1, its ID must be any number between S64~S95
+    - Sm:
+      - Is the source shared Register name, holding the address offset in unit of Byte
+      - Sm Sm is a 32-bit signed offset, its ID must be even in S0~S63, or any number between S64~S95
+    - #dist Is the 4-bit destination data distribution indicator
+    - Pg Is the Predicate Register name.
+    - #p Is the post update enable bit
+
+vsel: |-
+  Instruction Syntax:
+    - VSEL.type Vd, Vn, Vm, Pg
+  Function Description:
+    - Vector Selection Instruction. 
+    - Perform element-wise Selection for every elements in Vn and Vm, and write the result into Vd.
+    - Select active elements from Vn and inactive elements in Vm.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be b8, b16, b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name.
+
+vbr: |-
+  Instruction Syntax;
+    - VBR.type Vd, Sn
+  Function Description:
+    - The source value in Sn is broadcast to all active elements in the destination vector register Vd.
+    - For the 32-bit type, ID of Sn must be even in S0~S63, or any number between S64~S95. 
+    - For the 8-bit type, only the lower 8-bit is used.
+  Parameter Description:
+    - .type:
+      - Is the data type, it can be b8, b16 or b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Sn:
+      - Is the source Shared register name.
+
+vmuls: |- 
+  Instruction Syntax:
+    - VMULS.type Vd, Vn, Sm, Pg
+  Function Description:
+    - Perform element-wise multiplication for every active elements in Vn and a scalar value in Sm, and write the result into Vd.
+    - For integer data type, the lower half bits for each active element are reserved.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, s32, f16, f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+      - If type is 32-bit wide, its ID must be even in S0~S63, or any number between S64~S95.
+      - Otherwise, its ID must be any number between S0~S95.
+    - Sm:
+      - Is the source Shared Register name. For type is 32-bit wide, it must be even.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vadd: |-
+  Instruction Syntax:
+    - VADD.type Vd, Vn, Vm, Pg
+  Function Description:
+    - Vector Addition Instruction. 
+    - Perform element-wise addition for every active elements in Vn and Vm, and write the result into Vd.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, u32, s32, f16 or f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vadds: |-
+  Instruction Syntax:
+    - VADDS.type Vd, Vn, Sm, Pg
+  Function Description:
+    - Perform element-wise addition for every active elements in Vn and a scalar value in Sm, and write the result into Vd.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, u32, s32, f16 or f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Sm:
+      - Is the source Shared Register name. 
+      - If type is 32-bit wide, its ID must be even in S0~S63, or any number between S64~S95.
+      - Otherwise, its ID must be any number between S0~S95.
+    - Pg:
+    - Is the Predicate Register name, the predication mode is zeroing.
+
+vsub: |-
+  Instruction Syntax:
+    - VSUB.type Vd, Vn, Vm, Pg
+  Function Description:
+    - Vector Subtraction Instruction. 
+    - Perform element-wise Subtraction for every active elements in Vn and Vm, and write the result into Vd.
+    - Vd = Vn - Vm
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, u32, s32, f16 or f32.
+  - Vd:
+    - Is the destination Vector Register name.
+  - Vn:
+    - Is the source Vector Register name.
+  - Vm:
+    - Is the source Vector Register name.
+  - Pg:
+    - Is the Predicate Register name, the predication mode is zeroin.
+
+vdiv: |- 
+  Instruction Syntax:
+    - VDIV.type Vd, Vn, Vm, Pg
+  Function Description:
+  - Vector Division Instruction. 
+  - Perform element-wise division for every active elements in Vn and Vm, and write the result into Vd.
+  - Vd = Vn / Vm
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u16, s16, u32, s32, f16, f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vexp: |- 
+  Instruction Syntax:
+    - VEXP.type Vd, Vn, Pg
+  Function Description:
+    - Vector Exponent Instruction. 
+    - Perform element-wise exponent for every active elements in Vn, and write the result into Vd.
+    - Vd = e^Vn
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be f16, f32.
+    -Vd:
+      - Is the destination Vector Register name
+    - Vn:
+      - Is the source Vector Register name
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vslide: |-
+  Instruction Syntax:
+    - VSLIDE.type Vd, Vn, Sm
+  Function Description:
+    - Right slide a extraction window which is size of VL to get a destination vector on 2 source vectors Vn and V[n+1].
+    - Vn must be even.
+  Parameter Description:
+    - .type:
+      - Is the source data type, it can be b8, b16, b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Sm:
+      - Is the 16bit source Shared Register name. 
+      - Its ID must be any number between S0~S95
+
+vscatter: |- 
+  Instruction Syntax
+    - VSCATTER.type Vd, [Sn], Vn, Pg
+  Function Description:
+    - Vector Scatter Store Instruction. 
+    - The base destination address is [Sn]. It scatter stores a vector data in Vd into several separate destination addresses.
+    - For type = b8, there are VL/2 indexes in Vn, each index is an unsigned 16-bit integer.
+    - For type = b16, there are VL/2 indexes in Vn, each index is an unsigned 16-bit integer.
+    - For type = b32, there are VL/4 indexes in Vn, each index is an unsigned 32-bit integer.
+    - The source index vector register Vn can only be selected in range from V0 to V15.
+    - Then, each element’s destination address is: addr = index*sizeof(data_type) + [Sn]; Each address should be data type aligned.
+    - Note that for type = b8, only the even-numbered bytes in the source register Vd are valid and stored.
+    - If 2 or more indexes are the same, then only one index is granted and the grant procedure is unexpected.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be b8, b16 or b32.
+    - Vd:
+      - Is the source Vector Register name.
+    - Vn:
+      - Is the source Vector Register name for indexes.
+    - Sn:
+      - Is the destination base address.
+      - Sn is a 32-bit unsigned value, its ID must be even in S0~S63, or any number between S64~S95
+    - Pg:
+      - Is the Predicate Register name.
+
+vmax: |- 
+  Instruction Syntax:
+    - VMAX.type Vd, Vn, Vm, Pg
+  Function Description:
+    - Vector Maximum Instruction. 
+    - Perform element-wise maximum for every active elements in Vn and Vm, and write the result into Vd.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, u32, s32, f16, f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vdup: |- 
+  Instruction Syntax:
+    - VDUP.type Vd, Vn, Pg, #pm
+  Function Description:
+    - Duplicate one single value in the lowest element position of source vector register to all active element in the destination Vector Register.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be b8, b16 or b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source vector register name.
+    - Pg:
+      - Is the Predicate Register Name.
+    - #pm:
+      - Is the Predication Mode indicator:
+        • 0, m: merging.
+        • 1, z: zeroing.
+
+vln: |- 
+  Instruction Syntax:
+    - VLN.type Vd, Vn, Pg
+  Function Description:
+    - Vector Base-e logarithm Instruction. 
+    - Perform element-wise operation for every active elements in Vn, and write the result into Vd.
+    - Vd = ln(Vn)
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be f16, f32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+
+vshl: |- 
+  Instruction Syntax:
+    - VSHL.type Vd, Vn, Vm, Pg, #sign
+  Function Description:
+    - Perform logic or arithmetic left shift for each active elements. 
+    - .type indicates the input and output data width in Vn and Vd.
+    - If #sign=0, the input and output data type in Vn and Vd is unsigned, and it is logic shift.
+    - If #sign=1, the input and output data type in Vn and Vd is signed, and it is arithmetic shift.
+    - For example, VSHL.b8 Vd, Vn, Sm, Pg, #0 is an alias of VSHL.u8 Vd, Vn, Sm, Pg, and VSHL.b8 Vd, Vn, Sm, Pg, #1 is an alias of VSHL.s8 Vd, Vn, Sm, Pg.
+    - Shift amount in Vm should always be treated as signed value regardless of .type and #sign, but width of shift amount follows .type.
+    - For example, when .type=b8 and #sign=0, shift amount in Vm should be treated as s8.
+    - If the shift amount in Vm is negative, this instruction then shift right by the magnitude of the shift amount instead.
+    - For logic shift, if the shift amount magnitude is greater than the element width, the result is 0.
+    - For arithmetic shift, positive shift amount with magnitude greater than the element width, the result is 0.
+    - Negative shift amount with magnitude greater than the element width will result in a 0 value for positive source element or a -1 value for negative source element.
+  Parameter Description:
+    - .type:
+      - Is the element data width, it can be b8, b16, b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.
+    - #sign:
+      - Is the sign bit indicates logic shift or arithmetic shift.
+
+vmov: |- 
+  Instruction Syntax:
+    - VMOV.type Vd, Vn, Pg
+    - VMOV Vd, Vn
+  Function Description:
+    - Move active elements in the source vector to the corresponding positions of the destination vector.
+    - For predicated instruction version, it is alias for ‘VSEL.type Vd, Vn, Vm, Pg’ instruction.
+    - For unpredicated instruction version, it just copies all data from the source register to the destination register neglecting the predication registers.
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be b8, b16 or b32.
+    - Vd:
+      - Is the destination Vector Register name.
+    - Vn:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register Name, the predication mode is merging.
+
+vmula: |- 
+  Instruction Syntax:
+    - VMULA.type Vd, Vn, Vm, Pg
+  Function Description:
+    - Vector Multiply-and-addition Instruction. 
+    - Perform element-wise multiply-and-addition for every active elements in Vn and Vm, and write the result into Vd.
+    - Vd = Vn*Vm + Vd
+  Parameter Description:
+    - .type:
+      - Is the element data type, it can be u8, s8, u16, s16, s32, f16, f32.
+    - Vd:
+      - Is the destination Vector Register name.  
+    - Vn:
+      - Is the source Vector Register name.
+    - Vm:
+      - Is the source Vector Register name.
+    - Pg:
+      - Is the Predicate Register name, the predication mode is zeroing.

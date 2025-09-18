@@ -8,7 +8,11 @@ from openinference.instrumentation.smolagents import SmolagentsInstrumentor
 from kernel_mas.src.agents import TranslateAgent, VectorAgent
 from smolagents import ToolCallingAgent, CodeAgent, LiteLLMModel
 from kernel_mas.src.models import VLLMModelClient, LiteLLMModelv2
-from kernel_mas.src.tools import CCECTool, FileSaveTool, FileLoadTool, CCECompileTool, RetrieverTool
+from kernel_mas.src.tools import (
+    CCECTool, FileSaveTool,
+    FileLoadTool, CCECompileTool,
+    InstructionRetrieverTool, ExampleRetrieverTool
+    )
 from kernel_mas.src.checkers import is_compiled_correct
 import argparse
 from functools import partial, wraps
@@ -29,7 +33,8 @@ MODELS = {"VLLM": VLLMModelClient,
 TOOLS = {"FileSave": FileSaveTool,
          "FileLoad": FileLoadTool,
          "CCEC": CCECTool,
-         "Retrieval": RetrieverTool,
+         "ExampleRetriever": ExampleRetrieverTool,
+         "InstructionRetriever": InstructionRetrieverTool,
          "CCEC_KM": CCECompileTool}
 
 FINAL_ANSWER_CHECKS = {"is_compiled_correct": is_compiled_correct,
