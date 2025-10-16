@@ -30,6 +30,15 @@ from smolagents.monitoring import TokenUsage
 
 from pydantic import BaseModel, Field
 from enum import Enum
+import requests_unixsocket
+from urllib.parse import urlparse
+
+def is_unix_socket(url: str) -> bool:
+    """
+    Returns True if the URL uses a Unix Domain Socket scheme.
+    """
+    parsed = urlparse(url)
+    return parsed.scheme == "http+unix"
 
 class ToolCall(BaseModel):
     name: str = Field(description="Name of the tool")
@@ -328,7 +337,10 @@ class VLLMModelClient(Model):
             "guided_json": json_schema,
             "truncate_prompt_tokens": self.max_tokens
         }
-        out = requests.post(self.api_url, json=payload, timeout=6000, headers={"Content-Type": "application/json"})
+        if is_unix_socket(self.api_url):
+            out = requests_unixsocket.post(self.api_url, json=payload, timeout=6000, headers={"Content-Type": "application/json"})
+        else:
+            out = requests.post(self.api_url, json=payload, timeout=6000, headers={"Content-Type": "application/json"})
         if out.status_code != 200:
             raise Exception(f"Request failed with code {out.status_code}: {out.text}")        
         output = out.content.decode("utf-8")

@@ -1,0 +1,284 @@
+{
+    "globals": {
+        "cce_flags": {
+            "compiler_flags": [
+                "-c",
+                "--cce-aicore-only",
+                "-O2",
+                "-std=c++17",
+                "--cce-aicore-arch=dav-m300",
+                "-mllvm",
+                "-cce-aicore-function-stack-size=16000",
+                "-mllvm",
+                "-cce-aicore-fp-ceiling=2",
+                "-mllvm",
+                "-cce-aicore-record-overflow=false",
+                "--cce-auto-sync",
+                "-mllvm",
+                "-api-deps-filter"
+            ],
+            "includes": [
+                "/usr/include/c++/12",
+                "/usr/include/x86_64-linux-gnu/c++/12"
+            ],
+            "custom_includes": [
+                "scalar_cce_kernels/expf.cce",
+                "scalar_cce_kernels/exp2f.cce",
+                "scalar_cce_kernels/logf.cce"
+            ]
+        },
+        "gpp_flags": {
+            "compiler_flags": [
+                "-O2"
+            ],
+            "includes": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"
+            ],
+            "lib_paths": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"
+            ],
+            "libs": [
+                "-lerror_manager",
+                "-lascend_trace",
+                "-lruntime",
+                "-lascendcl",
+                "-lacl_op_compiler"
+            ]
+        },
+        "model": {
+            "api_base": "http+unix://${API_URL}/v1/chat/completions",
+            "max_completion_tokens": 10000,
+            "max_model_len": 130000,
+            "temperature": 0.7,
+            "top_p": 0.8,
+            "top_k": 20,
+            "repitition_penalty": 1.0,
+            "model_path": "${TLLM_MODEL_PATH}/Qwen2.5-Coder-32B-Instruct/"
+        },
+        "suppress_notes": true,
+        "guided_json": false,
+        "planning_interval": null
+    },
+    "name": "Manager Agent",
+    "class": "Translate",
+    "params": {
+        "model": {
+            "name": "Manager Agent Model",
+            "class": "VLLM",
+            "params": "{{ model }}"
+        },
+        "tools": [],
+        "step_callbacks": [],
+        "managed_agents": [
+            {
+                "name": "Translator Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Translator Agent Model",
+                        "class": "VLLM",
+                        "params": "{{ model }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCEC Tool",
+                            "class": "CCEC",
+                            "params": {
+                                "compiler_options": "{{ cce_flags }}",
+                                "suppress_notes": "{{ suppress_notes }}"
+                            }
+                        },
+                        {
+                            "name": "Example Retriever Tool",
+                            "class": "ExampleRetriever",
+                            "params": {
+                                "doc_paths": [
+                                    "translator_cce_kernels.jsonl"
+                                ],
+                                "split": false,
+                                "topk": 1
+                            }
+                        },
+                        {
+                            "name": "Instruction Retriever Tool",
+                            "class": "InstructionRetriever",
+                            "params": {
+                                "doc_path": "scalar_instructions.yaml"
+                            }
+                        }
+                    ],
+                    "step_callbacks": [
+                        {
+                            "name": "Memory Callback",
+                            "function": "summarize_memory",
+                            "params": {
+                                "supervisor": {
+                                    "name": "Supervisor Agent",
+                                    "class": "Translate",
+                                    "params": {
+                                        "model": {
+                                            "name": "Supervisor Agent Model",
+                                            "class": "VLLM",
+                                            "params": "{{ model }}"
+                                        },
+                                        "tools": [],
+                                        "step_callbacks": [],
+                                        "managed_agents": [],
+                                        "final_answer_checks": [],
+                                        "has_custom_agent": true,
+                                        "summary_mode": false,
+                                        "max_tool_threads": 1,
+                                        "prompt": "optimize_v2/supervisor_translator",
+                                        "name": null,
+                                        "description": null
+                                    }
+                                },
+                                "remove_tool_calls": true
+                            }
+                        }
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [
+                        {
+                            "name": "Compilation & Correctness",
+                            "function": "is_compiled_correct",
+                            "params": {
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "check_correctness": true,
+                                "agent": "translator"
+                            }
+                        }
+                    ],
+                    "has_custom_agent": true,
+                    "summary_mode": false,
+                    "planning_interval": "{{ planning_interval }}",
+                    "max_tool_threads": 1,
+                    "guided_json": "{{ guided_json }}",
+                    "max_steps": 100,
+                    "prompt": "optimize_v2/translator",
+                    "name": "translator",
+                    "description": "This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations."
+                }
+            },
+            {
+                "name": "Optimizer Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Optimizer Agent Model",
+                        "class": "VLLM",
+                        "params": "{{ model }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCEC Tool",
+                            "class": "CCEC",
+                            "params": {
+                                "compiler_options": "{{ cce_flags }}",
+                                "suppress_notes": "{{ suppress_notes }}"
+                            }
+                        },
+                        {
+                            "name": "Example Retriever Tool",
+                            "class": "ExampleRetriever",
+                            "params": {
+                                "doc_paths": [
+                                    "optimizer_cce_kernels.jsonl"
+                                ],
+                                "split": true,
+                                "language": "cpp",
+                                "retriever": "ensemble",
+                                "chunk_size": 1000,
+                                "chunk_overlap": 20,
+                                "topk": 3
+                            }
+                        },
+                        {
+                            "name": "Instruction Retriever Tool",
+                            "class": "InstructionRetriever",
+                            "params": {
+                                "doc_path": "vector_instructions.yaml"
+                            }
+                        }
+                    ],
+                    "step_callbacks": [
+                        {
+                            "name": "Memory Callback",
+                            "function": "summarize_memory",
+                            "params": {
+                                "supervisor": {
+                                    "name": "Supervisor Agent",
+                                    "class": "Translate",
+                                    "params": {
+                                        "model": {
+                                            "name": "Supervisor Agent Model",
+                                            "class": "VLLM",
+                                            "params": "{{ model }}"
+                                        },
+                                        "tools": [],
+                                        "step_callbacks": [],
+                                        "managed_agents": [],
+                                        "final_answer_checks": [],
+                                        "has_custom_agent": true,
+                                        "summary_mode": false,
+                                        "max_tool_threads": 1,
+                                        "prompt": "optimize_v2/supervisor_optimizer",
+                                        "name": null,
+                                        "description": null
+                                    }
+                                },
+                                "remove_tool_calls": false
+                            }
+                        }
+                    ],
+                    "managed_agents": [],
+                    "final_answer_checks": [
+                        {
+                            "name": "Compilation & Correctness",
+                            "function": "is_compiled_correct",
+                            "params": {
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "check_correctness": true,
+                                "agent": "optimizer"
+                            }
+                        }
+                    ],
+                    "max_tool_threads": 1,
+                    "guided_json": "{{ guided_json }}",
+                    "summary_mode": false,
+                    "planning_interval": "{{ planning_interval }}",
+                    "max_steps": 100,
+                    "prompt": "optimize_v2/optimizer",
+                    "name": "optimizer",
+                    "description": "This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them."
+                }
+            }
+        ],
+        "final_answer_checks": [
+            {
+                "name": "Compilation & Correctness",
+                "function": "is_compiled_correct",
+                "params": {
+                    "cce_flags": "{{ cce_flags }}",
+                    "gpp_flags": "{{ gpp_flags }}",
+                    "check_correctness": true,
+                    "agent": "manager"
+                }
+            }
+        ],
+        "max_tool_threads": 1,
+        "guided_json": true,
+        "summary_mode": false,
+        "planning_interval": "{{ planning_interval }}",
+        "max_steps": 100,
+        "prompt": "optimize_v2/manager",
+        "name": null,
+        "description": null
+    }
+}

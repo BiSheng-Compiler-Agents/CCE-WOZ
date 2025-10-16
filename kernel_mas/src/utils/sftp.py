@@ -1,4 +1,3 @@
-import paramiko
 import os
 from paramiko.sftp_client import SFTPClient
 

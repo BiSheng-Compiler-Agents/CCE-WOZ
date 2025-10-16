@@ -1,8 +1,9 @@
 import os
 
 cwd = os.getcwd()
-head, tail = os.path.split(cwd)
-assert tail == "t-llm-compiler", "Please run the tool from t-llm-compiler directory!"
+assert 'kernel_mas' in os.listdir(cwd), "Please run the tool from project root directory!"
+
+# assert tail == "t-llm-compiler", "Please run the tool from t-llm-compiler directory!"
 
 import sys
 sys.path.insert(0, '.')
@@ -47,6 +48,8 @@ def main(args):
         tpl = Template(config)
         rendered = tpl.render(**safe_globals)
         config = json.loads(rendered)
+
+    config = json.loads(os.path.expandvars(json.dumps(config)))
 
     # Check config file
     check_config(config)

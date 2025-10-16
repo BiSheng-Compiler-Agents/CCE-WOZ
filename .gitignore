@@ -1,9 +1,2 @@
-**/.idea/
-**/__pycache__/
-**/.venv/
-**/.vscode/
-**/logs/
-**/datasets/
-**/outputs/
-**/documents/
 *.o
+**/.env

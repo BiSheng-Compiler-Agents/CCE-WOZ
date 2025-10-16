@@ -1,0 +1,45 @@
+pipeline {
+    agent { label 'ptlabcy01' }
+    options {
+        ansiColor('xterm')
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout([
+                    $class: 'GitSCM',
+                    branches: [[name: "*/${env.gitlabSourceBranch}"]],
+                    userRemoteConfigs: [[
+                        url: env.gitlabSourceRepoSshURL,
+                        credentialsId: scm.userRemoteConfigs[0].credentialsId
+                    ]]
+                ])           
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh 'python3.10 -m virtualenv venv'
+                sh '. venv/bin/activate && pip install -r kernel_mas/requirements_all.txt'
+            }
+        }
+
+        stage('Run Tests') {
+            steps {
+                echo 'Running bash test script...'
+                sh '. venv/bin/activate && kernel_mas/run_tests.sh'
+            }
+        }
+    }
+
+    post {
+        success {
+            updateGitlabCommitStatus(name: 'T-LLM-SmokeTest', state: 'success')
+            echo '✅ CI completed successfully!'
+        }
+        failure {
+            updateGitlabCommitStatus(name: 'T-LLM-SmokeTest', state: 'failed')
+            echo '❌ CI failed!'
+        }
+    }
+}
