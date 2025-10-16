@@ -1,4 +1,5 @@
 #include <random>
+#include <cfloat>
 #define grid_dim 1
 
 std::tuple<std::vector<float>, std::vector<float>, uint32_t> initialize()

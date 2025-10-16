@@ -1,16 +1,13 @@
-import sys
-sys.path.insert(0, '.')
-
-from langchain.agents.middleware import dynamic_prompt
-from langchain.agents.middleware import ModelRequest
-import os
 import yaml
+from langchain.agents.middleware import ModelRequest
+from langchain.agents.middleware import dynamic_prompt
+
 
 @dynamic_prompt
 def dynamic_system_prompt(request: ModelRequest) -> str:
     """
     dynamically generate system prompt for model requests
-    
+
     """
     prompts_path = request.system_prompt
     with open(prompts_path, 'r') as f:

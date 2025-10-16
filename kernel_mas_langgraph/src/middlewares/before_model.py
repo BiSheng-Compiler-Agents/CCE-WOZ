@@ -1,27 +1,25 @@
 from langchain.messages import RemoveMessage
-from langchain.agents import AgentState
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
-from langchain.agents.middleware import before_model, after_model, hook_config
+from langchain.agents.middleware import before_model
 from langgraph.runtime import Runtime
 from typing import Any
 from kernel_mas_langgraph.src.utils import AgentLogger
-from enum import auto, Enum
-from langchain.agents.middleware.types import AgentState, PrivateStateAttr, OmitFromInput, OmitFromOutput, AgentMiddleware
-from langgraph.channels.ephemeral_value import EphemeralValue
+from langchain.agents.middleware.types import AgentState, PrivateStateAttr, AgentMiddleware
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.messages.utils import trim_messages as trim_messages_utils
 from typing import Annotated
 from langgraph.errors import GraphRecursionError
 import time
-from typing import Any, Literal
 from operator import add
 
 logger = AgentLogger()
+
 
 class CountState(AgentState):
     step: Annotated[int | None, PrivateStateAttr]
     start_time: Annotated[int | None, PrivateStateAttr]
     cumulative_hitl_time: Annotated[int | None, PrivateStateAttr, add]
+
 
 @before_model(state_schema=CountState)
 def step_counter(state: AgentState, runtime: Runtime) -> dict[str, Any]:
@@ -32,7 +30,8 @@ def step_counter(state: AgentState, runtime: Runtime) -> dict[str, Any]:
     time_limit = runtime.context.get("time_limit", None)
     agent = runtime.context["agent"]
 
-    time_spent = int((time.time() - start_time - hitl_offset) / 60) # in minutes
+    time_spent = int((time.time() - start_time -
+                     hitl_offset) / 60)  # in minutes
     step += 1
     logger.log(f"Number of total steps spent in agent {agent}: {step}")
     if time_limit:
@@ -45,22 +44,25 @@ def step_counter(state: AgentState, runtime: Runtime) -> dict[str, Any]:
 
     return {"step": step, "start_time": start_time}
 
+
 @before_model(can_jump_to=["end"])
 def check_final_answer(state: AgentState, runtime: Runtime) -> dict[str, Any]:
     is_final_answer = state.get("is_final_answer", False)
     if is_final_answer:
         return {"jump_to": "end"}
 
+
 class Trimming(AgentMiddleware):
     def __init__(self, max_tokens_to_keep: int):
         super().__init__()
-    
+
         self.max_tokens_to_keep = max_tokens_to_keep
 
-    def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+    def before_model(self, state: AgentState,
+                     runtime: Runtime) -> dict[str, Any] | None:
         """Keep only the last few messages to fit context window."""
         messages = state["messages"]
-        
+
         new_messages = trim_messages_utils(
             messages,
             max_tokens=self.max_tokens_to_keep,
@@ -77,5 +79,3 @@ class Trimming(AgentMiddleware):
                 *new_messages
             ],
         }
-
-

@@ -1,23 +1,17 @@
-import sys
-sys.path.insert(0, '.')
-from typing import Callable
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_core.tools import tool
-from jinja2 import StrictUndefined, Template
-import os
-from kernel_mas_langgraph import PROMPT_PATH
-import yaml
-from typing import Any
-
 from langchain.agents.middleware.types import (
     AgentMiddleware,
-    AgentState,
     ModelCallResult,
     ModelRequest,
     ModelResponse,
-    OmitFromInput,
 )
-from langchain.tools import InjectedToolCallId
+from typing import Any
+import yaml
+from kernel_mas_langgraph import PROMPT_PATH
+import os
+from jinja2 import StrictUndefined, Template
+from langchain_core.messages import SystemMessage, HumanMessage
+from typing import Callable
+
 
 class Planning(AgentMiddleware):
     """Middleware that enables planning in agents
@@ -40,19 +34,22 @@ class Planning(AgentMiddleware):
 
         self.planning_interval = planning_interval
 
-    def _populate_template(self, template: str, variables: dict[str, Any]) -> str:
+    def _populate_template(self, template: str,
+                           variables: dict[str, Any]) -> str:
         compiled_template = Template(template, undefined=StrictUndefined)
         try:
             return compiled_template.render(**variables)
         except Exception as e:
-            raise Exception(f"Error during jinja template rendering: {type(e).__name__}: {e}")
+            raise Exception(
+                f"Error during jinja template rendering: {type(e).__name__}: {e}")
 
     def wrap_model_call(
         self,
         request: ModelRequest,
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelCallResult:
-        # Can possibly set parallel_tool_calls to False by overriding model_settings in ModelRequest
+        # Can possibly set parallel_tool_calls to False by overriding
+        # model_settings in ModelRequest
         tools_for_template = []
         for tool in request.tools:
             schema = tool.get_input_schema()
@@ -66,19 +63,26 @@ class Planning(AgentMiddleware):
             step = request.state.get("step", 0)
             if step == 0:
                 task = request.messages[0].content
-                initial_plan_message = self._populate_template(self.prompt_templates["planning"]["initial_plan"],
-                                                               {"task": task, "tools": tools_for_template})
+                initial_plan_message = self._populate_template(
+                    self.prompt_templates["planning"]["initial_plan"], {
+                        "task": task, "tools": tools_for_template})
                 planning_message = [HumanMessage(
                     content=initial_plan_message
                 )]
 
-                return handler(request.override(system_message=None, messages=planning_message, tools=None))
-        
+                return handler(
+                    request.override(
+                        system_message=None,
+                        messages=planning_message,
+                        tools=None))
+
             elif step % self.planning_interval == 0:
                 task = request.messages[0].content
-                update_plan_pre_messages = self._populate_template(self.prompt_templates["planning"]["update_plan_pre_messages"], {"task": task})
-                update_plan_post_messages = self._populate_template(self.prompt_templates["planning"]["update_plan_post_messages"],
-                                                                    {"task": task, "tools": tools_for_template})
+                update_plan_pre_messages = self._populate_template(
+                    self.prompt_templates["planning"]["update_plan_pre_messages"], {"task": task})
+                update_plan_post_messages = self._populate_template(
+                    self.prompt_templates["planning"]["update_plan_post_messages"], {
+                        "task": task, "tools": tools_for_template})
                 system_message = SystemMessage(
                     content=update_plan_pre_messages
                 )
@@ -87,16 +91,21 @@ class Planning(AgentMiddleware):
                     content=update_plan_post_messages
                 )]
 
-                return handler(request.override(system_message=system_message, messages=messages, tools=None))
-        
-        return handler(request)
+                return handler(
+                    request.override(
+                        system_message=system_message,
+                        messages=messages,
+                        tools=None))
 
+        return handler(request)
 
 
 if __name__ == "__main__":
 
     from kernel_mas_langgraph.src.tools import CCECombinerTool, CCECTool
-    planner = Planning(planning_interval=10, prompt_file="triton2cce/optimize_fsm_partition/optimizer_manager")
+    planner = Planning(
+        planning_interval=10,
+        prompt_file="triton2cce/optimize_fsm_partition/optimizer_manager")
     combiner = CCECombinerTool(experiment="test", kernel_path="test")
     compiler = CCECTool({})
     tools = [combiner.tool_call, compiler.tool_call]
@@ -109,7 +118,8 @@ if __name__ == "__main__":
             "description": tool.description,
             "args": fields
         })
-    update_plan_post_messages = planner._populate_template(planner.prompt_templates["planning"]["update_plan_post_messages"],
-                                                                    {"task": "Hello", "tools": tools_for_template})
-    
+    update_plan_post_messages = planner._populate_template(
+        planner.prompt_templates["planning"]["update_plan_post_messages"], {
+            "task": "Hello", "tools": tools_for_template})
+
     print(update_plan_post_messages)

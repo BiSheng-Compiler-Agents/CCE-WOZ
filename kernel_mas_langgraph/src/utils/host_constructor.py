@@ -1,15 +1,14 @@
-import sys
-sys.path.insert(0, '.')
-
-from kernel_mas_langgraph.src.utils import get_logger, KernelParseError
-import os
-from textwrap import dedent
-import re
-from tree_sitter import Parser, Query, QueryCursor, Language
-import tree_sitter_python
 import tree_sitter_cpp
+import tree_sitter_python
+from tree_sitter import Parser, Query, QueryCursor, Language
+import re
+from textwrap import dedent
+import os
+from kernel_mas_langgraph.src.utils import get_logger, KernelParseError
+
 
 logger = get_logger(__name__, enable_console=True)
+
 
 def parse_triton_kernel(code: str):
     language = Language(tree_sitter_python.language())
@@ -21,9 +20,9 @@ def parse_triton_kernel(code: str):
             (decorator) @function.decorator
             (
                 function_definition
-                    (identifier) @function.name 
+                    (identifier) @function.name
                     (parameters) @function.parameters
-            ) 
+            )
             (#eq? @function.decorator "@triton.jit")
     ) @function
 
@@ -34,7 +33,7 @@ def parse_triton_kernel(code: str):
     if not patterns or len(patterns['function.parameters']) != 1:
         message = "Found zero or more than one jitted kernel!"
         raise KernelParseError(message)
-    
+
     function_name = patterns['function.name'][0].text.decode()
     function = patterns['function'][0].text.decode()
     args_node = patterns['function.parameters'][0]
@@ -44,7 +43,8 @@ def parse_triton_kernel(code: str):
         is_constexpr = child.type == "typed_parameter"
         is_nonconst_expr = child.type == "identifier"
         if previous_const_expre and is_nonconst_expr:
-            raise KernelParseError("All tl.constexpr variables must be after non tl.constepxr variables!")
+            raise KernelParseError(
+                "All tl.constexpr variables must be after non tl.constepxr variables!")
         if is_constexpr:
             previous_const_expre = True
         if child.type == 'typed_parameter':
@@ -74,7 +74,7 @@ def parse_cce_kernel(code: str):
                             (parameter_list) @function.parameters
                     ) @function.declarator
             )
-            (#eq? @function.linkage "extern \\\"C\\\" __global__ \\[aicore\\]") 
+            (#eq? @function.linkage "extern \\\"C\\\" __global__ \\[aicore\\]")
     ) @function
     """
     query = Query(language, query_text)
@@ -83,7 +83,7 @@ def parse_cce_kernel(code: str):
     if not patterns or len(patterns['function.parameters']) != 1:
         message = "Found zero or more than one entry kernel cce code!"
         raise KernelParseError(message)
-    
+
     function_name = patterns['function.name'][0].text.decode()
     function = patterns['function'][0].text.decode()
     args_node = patterns['function.parameters'][0]
@@ -94,7 +94,10 @@ def parse_cce_kernel(code: str):
                 if cc.type == 'identifier':
                     cce_kernel_args_list += [cc.text.decode()]
                 elif cc.type == 'pointer_declarator':
-                    identifier_node = list(filter(lambda x: x.type == 'identifier', cc.children))[0]
+                    identifier_node = list(
+                        filter(
+                            lambda x: x.type == 'identifier',
+                            cc.children))[0]
                     cce_kernel_args_list += [identifier_node.text.decode()]
 
     return function, function_name, cce_kernel_args_list
@@ -111,15 +114,15 @@ def parse_helion_kernel(code: str):
                 decorator
                     (
                         call
-                            (attribute) @function.decorator.call.attribute           
-                            (argument_list) @function.decorator.call.argument_list 
+                            (attribute) @function.decorator.call.attribute
+                            (argument_list) @function.decorator.call.argument_list
                     ) @function.decorator.call
-            
+
             ) @function.decorator
             (#eq? @function.decorator.call.attribute "helion.kernel")
             (
                 function_definition
-                    (identifier) @function.name 
+                    (identifier) @function.name
                     (parameters) @function.parameters
             ) @function
     ) @decorated_definition
@@ -134,21 +137,24 @@ def parse_helion_kernel(code: str):
                         Make sure to decorate your helion kernels with @helion.kernel(config=helion.Config(...)).
                         ''')
         raise KernelParseError(message)
-    
+
     decorator_args_node = patterns['function.decorator.call.argument_list'][0]
     for c in decorator_args_node.children:
         if c.type == 'keyword_argument':
-            karg_identifier = list(filter(lambda x: x.type == 'identifier', c.children))[0]
+            karg_identifier = list(
+                filter(lambda x: x.type == 'identifier', c.children))[0]
             if karg_identifier.text.decode() == "configs":
-                raise KernelParseError("You are not allowed to pass a list of configs in the @helion.kernel() decorator!")
+                raise KernelParseError(
+                    "You are not allowed to pass a list of configs in the @helion.kernel() decorator!")
             elif karg_identifier.text.decode() == "config":
                 break
     else:
-        raise KernelParseError("Could not find keyword argument config in the @helion.kernel() decorator!")
-    
+        raise KernelParseError(
+            "Could not find keyword argument config in the @helion.kernel() decorator!")
+
     function_name = patterns['function.name'][0].text.decode()
     function = patterns['function'][0].text.decode()
-    decorator_call_argument_list_node = patterns['function.decorator.call.argument_list'][0] 
+    decorator_call_argument_list_node = patterns['function.decorator.call.argument_list'][0]
     args_node = patterns['function.parameters'][0]
     helion_kernel_args_list = []
     previous_const_expre = False
@@ -156,7 +162,8 @@ def parse_helion_kernel(code: str):
         is_constexpr = child.type == "typed_parameter"
         is_nonconst_expr = child.type == "identifier"
         if previous_const_expre and is_nonconst_expr:
-            raise KernelParseError("All hl.constexpr variables must be after non hl.constepxr variables!")
+            raise KernelParseError(
+                "All hl.constexpr variables must be after non hl.constepxr variables!")
         if is_constexpr:
             previous_const_expre = True
         if child.type == 'typed_parameter':
@@ -168,6 +175,7 @@ def parse_helion_kernel(code: str):
 
     return function, function_name, helion_kernel_args_list, args_node, decorator_call_argument_list_node
 
+
 def extract_import_globals(code: str, language: str):
     if language == 'python':
         language = Language(tree_sitter_python.language())
@@ -175,8 +183,8 @@ def extract_import_globals(code: str, language: str):
         tree = Parser(language).parse(code_bytes)
         query_text = b"""
         (
-            module    
-                (expression_statement) @globals   
+            module
+                (expression_statement) @globals
         )
         """
         query = Query(language, query_text)
@@ -184,27 +192,28 @@ def extract_import_globals(code: str, language: str):
         patterns = cursor.captures(tree.root_node)
         globals = ""
         if patterns:
-            globals = '\n'.join([i.text.decode() for i in patterns['globals']])        
+            globals = '\n'.join([i.text.decode() for i in patterns['globals']])
 
         query_text = b"""
-        (import_statement) @imports   
+        (import_statement) @imports
         """
         query = Query(language, query_text)
         cursor = QueryCursor(query)
         patterns = cursor.captures(tree.root_node)
         imports = ""
         if patterns:
-            imports = '\n'.join([i.text.decode() for i in patterns['imports']]) 
+            imports = '\n'.join([i.text.decode() for i in patterns['imports']])
 
         query_text = b"""
-        (import_from_statement) @import_froms 
+        (import_from_statement) @import_froms
         """
         query = Query(language, query_text)
         cursor = QueryCursor(query)
         patterns = cursor.captures(tree.root_node)
         import_froms = ""
         if patterns:
-            import_froms = '\n'.join([i.text.decode() for i in patterns['import_froms']]) 
+            import_froms = '\n'.join([i.text.decode()
+                                     for i in patterns['import_froms']])
         import_globals = (
             f'{imports}\n'
             f'{import_froms}\n'
@@ -215,34 +224,34 @@ def extract_import_globals(code: str, language: str):
         code_bytes = bytes(code, "utf-8")
         tree = Parser(language).parse(code_bytes)
         query_text = b"""
-        (preproc_include) @includes 
+        (preproc_include) @includes
         """
         query = Query(language, query_text)
         cursor = QueryCursor(query)
         patterns = cursor.captures(tree.root_node)
         includes = ""
         if patterns:
-            includes = '\n'.join([i.text.decode() for i in patterns['includes']]) 
+            includes = '\n'.join([i.text.decode()
+                                 for i in patterns['includes']])
         query_text = b"""
-        (preproc_def) @defines 
+        (preproc_def) @defines
         """
         query = Query(language, query_text)
         cursor = QueryCursor(query)
         patterns = cursor.captures(tree.root_node)
         defines = ""
         if not patterns:
-            message = dedent(f'''
-                Could not find `grid_dim` in your host code! Please specify it using #define.  
-                ''').strip()
+            message = ("Could not find `grid_dim` in your host code! "
+                       "Please specify it using #define.")
             raise Exception(message)
-        defines = '\n'.join([i.text.decode() for i in patterns['defines']]) 
-        grid_dim_define = list(filter(lambda x: any([child.type == 'identifier' and child.text.decode() == 'grid_dim' for child in x.children]), patterns['defines']))
+        defines = '\n'.join([i.text.decode() for i in patterns['defines']])
+        grid_dim_define = list(filter(lambda x: any([child.type == 'identifier' and child.text.decode(
+        ) == 'grid_dim' for child in x.children]), patterns['defines']))
         if not grid_dim_define:
-            message = dedent(f'''
-                Could not find `grid_dim` in your host code! Please specify it using #define.  
-                ''').strip()
+            message = ("Could not find `grid_dim` in your host code! "
+                       "Please specify it using #define.")
             raise Exception(message)
-            
+
         import_globals = (
             f'{includes}\n'
             f'{defines}\n'
@@ -252,12 +261,13 @@ def extract_import_globals(code: str, language: str):
 
     return import_globals
 
+
 class AscendHostConstructorTool:
     def __init__(self,
-                kernel_path: str,
-                epsilon: float = 1e-1,
-                agent_use: bool = True,
-                ):
+                 kernel_path: str,
+                 epsilon: float = 1e-1,
+                 agent_use: bool = True,
+                 ):
 
         self.kernel_file_name = os.path.basename(kernel_path).split('.')[0]
         self.kernel_path = kernel_path
@@ -265,7 +275,8 @@ class AscendHostConstructorTool:
         self.agent_use = agent_use
 
     def _normalize_name(self, name: str) -> str:
-        # Lowercase, strip whitespace and common adornments like *, &, .data(), etc.
+        # Lowercase, strip whitespace and common adornments like *, &, .data(),
+        # etc.
         n = name.strip()
         # Drop anything like std::move(x) → x
         n = re.sub(r'^(?:std::move|std::forward)<[^>]*>\((.*)\)$', r'\1', n)
@@ -279,12 +290,12 @@ class AscendHostConstructorTool:
         n = re.sub(r'[^a-zA-Z0-9_]', '', n)
         return n.lower()
 
-    def _extract_kernel_arg_name(self, arg:str) -> str:
-        arg = re.sub(r'\b__(?:[A-Za-z0-9_]+)__\b', '', arg)  
-        arg = re.sub(r'\s+', ' ', arg)  
+    def _extract_kernel_arg_name(self, arg: str) -> str:
+        arg = re.sub(r'\b__(?:[A-Za-z0-9_]+)__\b', '', arg)
+        arg = re.sub(r'\s+', ' ', arg)
         token = re.split(r'[\s\*\&]+', arg.strip())[-1]
         return token
-    
+
     def _split_csv_preserving(self, name: str) -> list[str]:
         out, depth, cur = [], 0, []
         for ch in name:
@@ -345,12 +356,12 @@ class AscendHostConstructorTool:
             std::tuple</* variable types to return */> readIOFiles(bool read_inputs) {
 
                 /* function body to define variables and readIOFiles inputs */
-                             
+
                 return std::make_tuple(/* variables to return */)
-            }                
+            }
             ''')
             raise Exception(message)
-        
+
         init_function = patterns['function'][0].text.decode()
         return_vars_types_node = patterns['function.return_types'][0]
         return_vars_types_list = []
@@ -365,29 +376,31 @@ class AscendHostConstructorTool:
                 return_vars_list += [child.text.decode()]
 
         if len(return_vars_list) != len(return_vars_types_list):
-            message = dedent(f'''
-                             Number of return variables ({len(return_vars_list)}) does not match number of return types ({len(return_vars_types_list)})!''')
+            message = (f"Number of return variables ({len(return_vars_list)}) "
+                       f"does not match number of return types ({len(return_vars_types_list)})!")
             raise Exception(message)
-        
-        _, _, triton_kernel_args_list, _ = parse_triton_kernel(self.kernel_code)
+
+        _, _, triton_kernel_args_list, _ = parse_triton_kernel(
+            self.kernel_code)
 
         if len(triton_kernel_args_list) != len(return_vars_list):
-            message = dedent(f'''
-            The number of returned variables in readIOFiles function ({len(return_vars_list)}) does not match the number of arguments in the entry function of Triton kernel ({len(triton_kernel_args_list)})! 
-            ''')
+            message = (f"The number of returned variables in readIOFiles function ({len(return_vars_list)}) "
+                       f"does not match the number of arguments in the entry function "
+                       f"of Triton kernel ({len(triton_kernel_args_list)})!")
             raise Exception(message)
-        
-        for i, (kernel_arg, return_var) in enumerate(zip(triton_kernel_args_list, return_vars_list)):
+
+        for i, (kernel_arg, return_var) in enumerate(
+                zip(triton_kernel_args_list, return_vars_list)):
             if kernel_arg.lower() != return_var.lower():
-                message = dedent(f'''
-                The returned variable name in readIOFiles function and Triton entry function argument name at index {i} do not match! 
-                ''')
+                message = ("The returned variable name in readIOFiles function and "
+                           f"Triton entry function argument name at index {i} do not match!")
                 raise Exception(message)
 
         return init_function, return_vars_list, return_vars_types_list
 
     @staticmethod
-    def parse_reference_function(host_code: str, return_vars_list: list[str] | None = None):
+    def parse_reference_function(
+            host_code: str, return_vars_list: list[str] | None = None):
         language = Language(tree_sitter_cpp.language())
         code_bytes = bytes(host_code, "utf-8")
         tree = Parser(language).parse(code_bytes)
@@ -413,13 +426,13 @@ class AscendHostConstructorTool:
             void cpu_reference(/* inputs in the same order as initialize() function return variables */) {
 
                 /* function body to initialize outputs */
-                             
-            }                
+
+            }
             ''')
             raise Exception(message)
-        
+
         parameter_node = patterns['function.parameters'][0]
-        reference_function_node = patterns['function'][0] 
+        reference_function_node = patterns['function'][0]
         reference_function = reference_function_node.text
         input_vars_types = []
         input_vars_names = []
@@ -433,30 +446,34 @@ class AscendHostConstructorTool:
                         input_vars_names += [cc.text.decode()]
                         is_reference += [False]
                     elif cc.type == 'reference_declarator':
-                        identifier_node = list(filter(lambda x: x.type == 'identifier', cc.children))[0]
+                        identifier_node = list(
+                            filter(
+                                lambda x: x.type == 'identifier',
+                                cc.children))[0]
                         input_vars_names += [identifier_node.text.decode()]
                         is_reference += [True]
 
         if return_vars_list:
             if len(input_vars_names) != len(return_vars_list):
-                message = dedent(f'''
-                The number of input variables in cpu_reference function ({len(input_vars_names) }) does not match the number of return variables in initialize function ({len(return_vars_list)})! 
-                ''')
+                message = (f"The number of input variables in cpu_reference function ({len(input_vars_names) }) "
+                           f"does not match the number of return variables "
+                           f"in initialize function ({len(return_vars_list)})!")
                 raise Exception(message)
-            
+
             new_args = []
             for return_var in return_vars_list:
                 try:
                     idx = input_vars_names.index(return_var)
                     if is_reference[idx]:
-                        modified_arg_string = input_vars_types[idx] + '& ' + input_vars_names[idx]
+                        modified_arg_string = input_vars_types[idx] + \
+                            '& ' + input_vars_names[idx]
                     else:
-                        modified_arg_string = input_vars_types[idx] + ' ' + input_vars_names[idx]
+                        modified_arg_string = input_vars_types[idx] + \
+                            ' ' + input_vars_names[idx]
                     new_args.append(modified_arg_string)
                 except ValueError:
-                    message = dedent(f'''
-                    The return variable {return_var} in initialize function could not be found in input arguments of cpu_reference function! 
-                    ''')
+                    message = (f"The return variable {return_var} in initialize function could not "
+                               "be found in input arguments of cpu_reference function!")
                     raise Exception(message)
 
             # Reorder cpu_reference inputs
@@ -466,28 +483,35 @@ class AscendHostConstructorTool:
             span_start_args, span_end_args = parameter_node.byte_range
             span_start_args -= span_start_all
             span_end_args -= span_start_all
-            reference_function = reference_function[:span_start_args] + new_args_bytes + reference_function[span_end_args:]
-            
+            reference_function = reference_function[:span_start_args] + \
+                new_args_bytes + reference_function[span_end_args:]
+
         return reference_function.decode()
-        
+
     def _reorder_initialize_to_kernel_signature(self):
         pattern = re.compile(
-            r'(std::tuple<)([\s\S]*?)(>\s*initialize\s*\(\)\s*\{)'   # groups 1,2,3: tuple< TYPES > cpu_reference() {
-            r'([\s\S]*?)'                                               # group 4: body up to the return
-            r'(return\s+std::make_tuple\s*\()([\s\S]*?)(\)\s*;\s*\})',  # groups 5,6,7: 'return make_tuple(' VARS ')...}'
+            # groups 1,2,3: tuple< TYPES > cpu_reference() {
+            r'(std::tuple<)([\s\S]*?)(>\s*initialize\s*\(\)\s*\{)'
+            # group 4: body up to the return
+            r'([\s\S]*?)'
+            # groups 5,6,7: 'return make_tuple(' VARS ')...}'
+            r'(return\s+std::make_tuple\s*\()([\s\S]*?)(\)\s*;\s*\})',
             re.DOTALL
         )
         m = pattern.search(self.minimal_host_code)
         if not m:
-            raise Exception("Could not locate initialize() with explicit std::tuple<...> and std::make_tuple(...).")
+            raise Exception(
+                "Could not locate initialize() with explicit std::tuple<...> and std::make_tuple(...).")
 
         types_str = m.group(2)
         body_before_return = m.group(4)
         vars_str = m.group(6)
 
         # Parse lists (robust to template commas)
-        current_types = [s.strip() for s in self._split_csv_preserving(types_str)]
-        current_vars  = [s.strip() for s in self._split_csv_preserving(vars_str)]
+        current_types = [s.strip()
+                         for s in self._split_csv_preserving(types_str)]
+        current_vars = [s.strip()
+                        for s in self._split_csv_preserving(vars_str)]
 
         # Sanity check: your tool expects these to align
         if len(current_types) != len(current_vars):
@@ -498,20 +522,22 @@ class AscendHostConstructorTool:
         # 2) Parse kernel arg names in order
         pat = re.compile(
             r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
-            re.DOTALL
-        )
+            re.DOTALL)
         km = pat.search(self.kernel_code)
         if not km:
             raise Exception("Entry function is missing from the cce code!")
 
-        kernel_args_raw = [s.strip() for s in self._split_csv_preserving(km.group(2))]
-        kernel_arg_names = [self._extract_kernel_arg_name(s) for s in kernel_args_raw]
+        kernel_args_raw = [s.strip()
+                           for s in self._split_csv_preserving(km.group(2))]
+        kernel_arg_names = [self._extract_kernel_arg_name(
+            s) for s in kernel_args_raw]
         kernel_norms = [self._normalize_name(n) for n in kernel_arg_names]
 
         # 3) Build var type map from current tuple (by position)
         var_norms = [self._normalize_name(v) for v in current_vars]
         var_to_type = {vn: ty for vn, ty in zip(var_norms, current_types)}
-        var_norm_to_original = {vn: v for vn, v in zip(var_norms, current_vars)}
+        var_norm_to_original = {vn: v for vn,
+                                v in zip(var_norms, current_vars)}
 
         # 4) Compute the permutation to match kernel order
         new_vars = []
@@ -526,28 +552,29 @@ class AscendHostConstructorTool:
 
         if missing:
             raise Exception(
-                "The following kernel arguments were not found among initialize() return variables: "
-                + ", ".join(missing)
-            )
+                "The following kernel arguments were not found among initialize() return variables: " +
+                ", ".join(missing))
 
         # Ensure counts match exactly
         if len(new_vars) != len(current_vars):
-            raise Exception(
-                f"Count mismatch: kernel has {len(kernel_arg_names)} args but initialize() returns {len(current_vars)} values."
-            )
+            raise Exception((f"Count mismatch: kernel has {len(kernel_arg_names)} args but "
+                             f"initialize() returns {len(current_vars)} values."))
 
         # 5) Rebuild the function with reordered types and return tuple
         new_types_str = ", ".join(new_types)
-        new_vars_str  = ", ".join(new_vars)
+        new_vars_str = ", ".join(new_vars)
 
         rebuilt = (
-            m.group(1) + new_types_str + m.group(3) +                   # 'std::tuple<' + NEW_TYPES + '> cpu_reference(){'
+            # 'std::tuple<' + NEW_TYPES + '> cpu_reference(){'
+            m.group(1) + new_types_str + m.group(3) +
             body_before_return +
-            m.group(5) + new_vars_str + m.group(7)                      # 'return std::make_tuple(' + NEW_VARS + '); }'
+            # 'return std::make_tuple(' + NEW_VARS + '); }'
+            m.group(5) + new_vars_str + m.group(7)
         )
 
         # 6) Swap the old block for the new one (single replacement)
-        self.minimal_host_code = self.minimal_host_code[:m.start()] + rebuilt + self.minimal_host_code[m.end():]
+        self.minimal_host_code = self.minimal_host_code[:m.start(
+        )] + rebuilt + self.minimal_host_code[m.end():]
 
     @staticmethod
     def parse_init_function(host_code: str, kernel_code: str | None = None):
@@ -592,12 +619,12 @@ class AscendHostConstructorTool:
             std::tuple</* variable types to return */> initialize() {
 
                 /* function body to define variables and initialize inputs */
-                             
+
                 return std::make_tuple(/* variables to return */)
-            }                
+            }
             ''')
             raise Exception(message)
-        
+
         init_function_node = patterns['function'][0]
         init_function = init_function_node.text
         return_vars_types_node = patterns['function.return_types'][0]
@@ -613,21 +640,21 @@ class AscendHostConstructorTool:
                 return_vars_list += [child.text.decode()]
 
         if len(return_vars_list) != len(return_vars_types_list):
-            raise Exception(
-                f"initialize() type/var count mismatch: {len(return_vars_types_list)} types vs {len(return_vars_list)} values."
-            )
+            raise Exception((f"initialize() type/var count mismatch: {len(return_vars_types_list)} "
+                             f"types vs {len(return_vars_list)} values."))
 
         new_vars = []
         new_types = []
         if kernel_code:
             _, _, cce_kernel_args_list = parse_cce_kernel(kernel_code)
             if len(cce_kernel_args_list) != len(return_vars_list):
-                message = dedent(f'''
-                The number of returned variables in initialize ({len(return_vars_list)}) function does not match the number of arguments in the entry function of cce kernel ({len(cce_kernel_args_list)})! 
-                ''')
+                message = (f"The number of returned variables in initialize ({len(return_vars_list)}) "
+                           f"function does not match the number of arguments in the entry "
+                           f"function of cce kernel ({len(cce_kernel_args_list)})!")
                 raise Exception(message)
-            
-            var_to_type = {vn: ty for vn, ty in zip(return_vars_list, return_vars_types_list)}
+
+            var_to_type = {vn: ty for vn, ty in zip(
+                return_vars_list, return_vars_types_list)}
 
             # Compute the permutation to match kernel order
 
@@ -641,34 +668,35 @@ class AscendHostConstructorTool:
 
             if missing:
                 raise Exception(
-                    "The following kernel arguments were not found among initialize return variables: "
-                    + ", ".join(missing)
-                )
+                    "The following kernel arguments were not found among initialize return variables: " +
+                    ", ".join(missing))
 
             # Ensure counts match exactly
             if len(new_vars) != len(cce_kernel_args_list):
-                raise Exception(
-                    f"Count mismatch: kernel has {len(cce_kernel_args_list)} args but initialize() returns {len(new_vars)} values."
-                )
+                raise Exception((f"Count mismatch: kernel has {len(cce_kernel_args_list)} args but "
+                                 f"initialize() returns {len(new_vars)} values."))
 
             # Rebuild the function with reordered types and return tuple
             new_types_str = '<' + ", ".join(new_types) + '>'
-            new_vars_str  = '(' + ", ".join(new_vars) + ')'
+            new_vars_str = '(' + ", ".join(new_vars) + ')'
             new_types_bytes = bytes(new_types_str, "utf-8")
             new_vars_bytes = bytes(new_vars_str, "utf-8")
 
             span_start_all, _ = init_function_node.byte_range
-            span_start_args1, span_end_args1= return_vars_types_node.byte_range
+            span_start_args1, span_end_args1 = return_vars_types_node.byte_range
             span_start_args2, span_end_args2 = return_vars_node.byte_range
             span_start_args1 -= span_start_all
             span_end_args1 -= span_start_all
             span_start_args2 -= span_start_all
             span_end_args2 -= span_start_all
-            init_function = init_function[:span_start_args1] + new_types_bytes + init_function[span_end_args1:span_start_args2] + new_vars_bytes + init_function[span_end_args2:]
+            init_function = init_function[:span_start_args1] + new_types_bytes + \
+                init_function[span_end_args1:span_start_args2] + \
+                new_vars_bytes + init_function[span_end_args2:]
 
         return init_function.decode(), new_vars, new_types
 
-    def _construct_main_function(self, return_vars_list, return_vars_types_list):
+    def _construct_main_function(
+            self, return_vars_list, return_vars_types_list):
 
         return_vars = ', '.join(return_vars_list)
         return_vars_copy_list = [f'{arg}_copy' for arg in return_vars_list]
@@ -678,27 +706,27 @@ class AscendHostConstructorTool:
         for arg in return_vars_list:
             copy_vars += dedent(f'''
                                 auto {arg}_copy = {arg};''')
-        copy_vars = '\n'.join([' ' * 12 + l for l in copy_vars.splitlines()]) 
+        copy_vars = '\n'.join([' ' * 12 + line for line in copy_vars.splitlines()])
 
         copy_back = dedent('''
         uint64_t vec_counter = 0;''')
         for arg, arg_type in zip(return_vars_list, return_vars_types_list):
             if 'std::vector' not in arg_type:
                 continue
-            copy_back += dedent(f''' 
+            copy_back += dedent(f'''
             copy_back({arg}, device_outputs, output_bytes, vec_counter);''')
-        copy_back = '\n'.join([' ' * 12 + l for l in copy_back.splitlines()])
+        copy_back = '\n'.join([' ' * 12 + line for line in copy_back.splitlines()])
 
         verifies = ""
         for arg in return_vars_list:
-            verifies += dedent(f''' 
+            verifies += dedent(f'''
             fprintf(stderr, "Checking correctness for {arg}...\\n");
             if (verify({arg}_copy, {arg})) {{
                 fprintf(stderr, "❌ Output mismatch.\\n");
                 fprintf(stderr, "Checking correctness for {arg} failed!\\n");
                 return 1;
             }}''')
-        verifies = '\n'.join([' ' * 12 + l for l in verifies.splitlines()])
+        verifies = '\n'.join([' ' * 12 + line for line in verifies.splitlines()])
 
         if self.agent_use:
             init_str = f"auto [{return_vars}] = initialize();"
@@ -709,7 +737,7 @@ class AscendHostConstructorTool:
             copy_vars = ''
 
         main_function = dedent(f'''
-        int main(int argc, char** argv) {{       
+        int main(int argc, char** argv) {{
             // Initialize kernel inputs
             {init_str}
 
@@ -756,18 +784,18 @@ class AscendHostConstructorTool:
 
             (void)std::initializer_list<int>{
                 (([&](){
-                    using OriginalType = std::remove_reference_t<decltype(args)>; 
-                    using CleanType = std::decay_t<Args>;                          
+                    using OriginalType = std::remove_reference_t<decltype(args)>;
+                    using CleanType = std::decay_t<Args>;
 
                     // --- vector branch ---
                     if constexpr (is_vector<CleanType>::value) {
                         size_t ptr_bytes = args.size() * sizeof(typename CleanType::value_type);
-                        void* ptr; 
+                        void* ptr;
                         CHECK(aclrtMalloc(&ptr, ptr_bytes, ACL_MEM_MALLOC_NORMAL_ONLY));
                         CHECK(aclrtMemcpy(ptr, ptr_bytes, args.data(), ptr_bytes, ACL_MEMCPY_HOST_TO_DEVICE));
-                        kernel_args.push_back(ptr); 
+                        kernel_args.push_back(ptr);
                         device_outputs.push_back(ptr);
-                        output_bytes.push_back(ptr_bytes);  
+                        output_bytes.push_back(ptr_bytes);
 
                     // --- floating point branch ---
                     } else if constexpr (std::is_floating_point<CleanType>::value) {
@@ -777,7 +805,7 @@ class AscendHostConstructorTool:
                     // --- other types ---
                     } else {
                         void* ptr = (void*)(uint64_t)args;
-                        kernel_args.push_back(ptr);       
+                        kernel_args.push_back(ptr);
                     }
                 }()), 0)...
             };
@@ -787,7 +815,7 @@ class AscendHostConstructorTool:
         ''')
 
         return prepare_kernel_args_function
-    
+
     def _construct_run_kernel_function(self):
         run_kernel_function = dedent(r'''
         rtStream_t run_kernel(std::vector<void*>& kernel_args) {
@@ -814,7 +842,12 @@ class AscendHostConstructorTool:
             // Launch kernel
             // Warmup & timed launch
             auto t0 = std::chrono::high_resolution_clock::now();
-            CHECK(rtKernelLaunch((void*)funcHandle.get(), grid_dim, kernel_args.data(), kernel_args.size() * sizeof(void*), nullptr, stream));
+            CHECK(rtKernelLaunch((void*)funcHandle.get(),
+                                 grid_dim,
+                                 kernel_args.data(),
+                                 kernel_args.size() * sizeof(void*),
+                                 nullptr,
+                                 stream));
             CHECK(rtStreamSynchronize(stream));
             auto t1 = std::chrono::high_resolution_clock::now();
             std::chrono::duration<double> elapsed = t1 - t0;
@@ -843,13 +876,13 @@ class AscendHostConstructorTool:
         ''')
 
         return cleanup_function
-    
+
     def _extract_kernel_name(self):
         if not self.agent_use:
             _, kernel_name, _, _ = parse_triton_kernel(self.kernel_code)
         else:
             _, kernel_name, _ = parse_cce_kernel(self.kernel_code)
-    
+
         return kernel_name
 
     def _construct_defines_includes(self):
@@ -894,7 +927,8 @@ class AscendHostConstructorTool:
             f'{define_check}\n'
         )
 
-        includes_defines = extract_import_globals(self.minimal_host_code, language='cpp')
+        includes_defines = extract_import_globals(
+            self.minimal_host_code, language='cpp')
         includes_defines += '\n' + includes + '\n'
         includes_defines += '\n' + defines + '\n'
 
@@ -904,7 +938,7 @@ class AscendHostConstructorTool:
 
         template <typename T, typename Alloc>
         struct is_vector<std::vector<T, Alloc>> : std::true_type {};
-                                      
+
         template <typename T>
         auto readFile(const std::string &fileName)
         {
@@ -925,14 +959,14 @@ class AscendHostConstructorTool:
                     std::cout << "\n";
                 }
 
-                return vec;                
+                return vec;
             } else {
                 T var;
                 ifs.read(reinterpret_cast<char*>(&var), sizeof(T));
                 std::cout << "Values in " << fileName << ":\n";
                 std::cout << var << "\n";
-                                      
-                return var;                 
+
+                return var;
             }
         }
 
@@ -946,13 +980,21 @@ class AscendHostConstructorTool:
 
             for (size_t i = 0; i < expected.size(); i++) {
                 if (std::isnan(output[i]) || std::isnan(expected[i])) {
-                    fprintf(stderr, "❌ NaN detected at index %zu: output=%.6f, expected=%.6f\n", i, static_cast<float>(output[i]), static_cast<float>(expected[i]));
+                    fprintf(stderr,
+                            "❌ NaN detected at index %zu: output=%.6f, expected=%.6f\n",
+                            i,
+                            static_cast<float>(output[i]),
+                            static_cast<float>(expected[i]));
                     return 1;
                 }
 
                 float diff = fabsf(output[i] - expected[i]);
                 if (diff > EPSILON) {
-                    fprintf(stderr, "❌ Mismatch at index %zu: output=%.6f, expected=%.6f\n", i, static_cast<float>(output[i]), static_cast<float>(expected[i]));
+                    fprintf(stderr,
+                            "❌ Mismatch at index %zu: output=%.6f, expected=%.6f\n",
+                            i,
+                            static_cast<float>(output[i]),
+                            static_cast<float>(expected[i]));
                     return 1;
                 }
             }
@@ -962,13 +1004,19 @@ class AscendHostConstructorTool:
         template <typename T>
         int verify(T expected, T output) {
             if (std::isnan(output) || std::isnan(expected)) {
-                fprintf(stderr,"❌ NaN detected: output=%.6f, expected=%.6f\n", static_cast<float>(output), static_cast<float>(expected));
+                fprintf(stderr,
+                        "❌ NaN detected: output=%.6f, expected=%.6f\n",
+                        static_cast<float>(output),
+                        static_cast<float>(expected));
                 return 1;
             }
 
             float diff = fabsf(output - expected);
             if (diff > EPSILON) {
-                fprintf(stderr,"❌ Mismatch: output=%.6f, expected=%.6f\n", static_cast<float>(output), static_cast<float>(expected));
+                fprintf(stderr,
+                        "❌ Mismatch: output=%.6f, expected=%.6f\n",
+                        static_cast<float>(output),
+                        static_cast<float>(expected));
                 return 1;
             }
 
@@ -976,8 +1024,14 @@ class AscendHostConstructorTool:
         }
 
         template <typename T>
-        void copy_back(std::vector<T>& host_arg, std::vector<void*>& device_outputs, std::vector<size_t>& output_bytes, uint64_t& vec_counter) {
-            CHECK(aclrtMemcpy(host_arg.data(), output_bytes[vec_counter], device_outputs[vec_counter], output_bytes[vec_counter], ACL_MEMCPY_DEVICE_TO_HOST));
+        void copy_back(std::vector<T>& host_arg,
+                       std::vector<void*>& device_outputs,
+                       std::vector<size_t>& output_bytes,
+                       uint64_t& vec_counter) {
+            CHECK(aclrtMemcpy(host_arg.data(), output_bytes[vec_counter],
+                              device_outputs[vec_counter],
+                              output_bytes[vec_counter],
+                              ACL_MEMCPY_DEVICE_TO_HOST));
             vec_counter++;
         }
         ''')
@@ -986,16 +1040,18 @@ class AscendHostConstructorTool:
             f'{includes_defines}\n'
             f'{predefined_functions}\n'
         )
-    
+
         return defines_includes
-        
-    def construct(self, minimal_host_code: str, kernel_code: str = None) -> str:
+
+    def construct(self, minimal_host_code: str,
+                  kernel_code: str = None) -> str:
         if not kernel_code:
             with open(self.kernel_path, 'r') as f:
-                kernel_code  = f.read()
+                kernel_code = f.read()
 
         self.kernel_code = kernel_code.replace('\\n', '\n')
-        self.minimal_host_code = minimal_host_code.replace('\\n', '\n') # sometimes tester will generate \\n instead of \n
+        # sometimes tester will generate \\n instead of \n
+        self.minimal_host_code = minimal_host_code.replace('\\n', '\n')
 
         if not self.agent_use:
             readfile_function, return_vars_list, return_vars_types_list = self._parse_readIOFiles_function()
@@ -1003,8 +1059,10 @@ class AscendHostConstructorTool:
                 f'{readfile_function}\n'
             )
         else:
-            init_function, return_vars_list, return_vars_types_list = self.parse_init_function(self.minimal_host_code, self.kernel_code)
-            reference_function = self.parse_reference_function(self.minimal_host_code, return_vars_list)
+            init_function, return_vars_list, return_vars_types_list = self.parse_init_function(
+                self.minimal_host_code, self.kernel_code)
+            reference_function = self.parse_reference_function(
+                self.minimal_host_code, return_vars_list)
             init_reference = (
                 f'{init_function}\n\n'
                 f'{reference_function}\n'
@@ -1014,7 +1072,8 @@ class AscendHostConstructorTool:
         prepare_kernel_args_function = self._construct_prepare_kernel_args_function()
         run_kernel_function = self._construct_run_kernel_function()
         cleanup_function = self._construct_cleanup_function()
-        main_function = self._construct_main_function(return_vars_list, return_vars_types_list)
+        main_function = self._construct_main_function(
+            return_vars_list, return_vars_types_list)
 
         constructed_host_code = (
             f'{defines_includes}\n'
@@ -1026,7 +1085,8 @@ class AscendHostConstructorTool:
         )
 
         return constructed_host_code
-    
+
+
 class CudaHostConstructorTool:
     def __init__(self,
                  kernel_path: str,
@@ -1037,14 +1097,15 @@ class CudaHostConstructorTool:
         self.epsilon = epsilon
 
     @staticmethod
-    def parse_reference_function(host_code: str, return_vars: list[str] | None = None):
+    def parse_reference_function(
+            host_code: str, return_vars: list[str] | None = None):
         language = Language(tree_sitter_python.language())
         code_bytes = bytes(host_code, "utf-8")
         tree = Parser(language).parse(code_bytes)
         query_text = b"""
         (
             function_definition
-                (identifier) @function.name 
+                (identifier) @function.name
                 (parameters) @function.parameters
                 (#eq? @function.name "cpu_reference")
         ) @function
@@ -1056,12 +1117,12 @@ class CudaHostConstructorTool:
             message = dedent('''
                             The host code is expected to contain a cpu reference function like:
                             def cpu_reference(/* inputs in the same order as initialize function return variables */):
-                                /* function body to initialize outputs */                
+                                /* function body to initialize outputs */
                             ''')
             raise Exception(message)
 
         args_node = patterns['function.parameters'][0]
-        function_node = patterns['function'][0] 
+        function_node = patterns['function'][0]
         reference_function = function_node.text
         args_list = []
         for child in args_node.children:
@@ -1082,24 +1143,22 @@ class CudaHostConstructorTool:
                     missing.append(kn)
 
             if missing:
-                raise Exception(
-                    "The following return variables in initialize function could not be found in input arguments of cpu_reference function:"
-                    + ", ".join(missing)
-                )
+                raise Exception(("The following return variables in initialize function could not be "
+                                 "found in input arguments of cpu_reference function:" + ", ".join(missing)))
             if len(args_list) != len(return_vars):
-                message = dedent(f'''
-                Count mismatch: initialize function has {len(return_vars)} returned variables but cpu_reference has {len(args_list)} arguments.
-                ''')
+                message = (f"Count mismatch: initialize function has {len(return_vars)} returned variables "
+                           f"but cpu_reference has {len(args_list)} arguments.")
                 raise Exception(message)
 
             # Reorder cpu_reference inputs
             new_vars_str = '(' + ', '.join(new_vars) + ')'
-            new_vars_bytes = bytes(new_vars_str, "utf-8")              
+            new_vars_bytes = bytes(new_vars_str, "utf-8")
             span_start_all, _ = function_node.byte_range
             span_start_args, span_end_args = args_node.byte_range
             span_start_args -= span_start_all
             span_end_args -= span_start_all
-            reference_function = reference_function[:span_start_args] + new_vars_bytes + reference_function[span_end_args:]
+            reference_function = reference_function[:span_start_args] + \
+                new_vars_bytes + reference_function[span_end_args:]
 
         return reference_function.decode()
 
@@ -1111,11 +1170,11 @@ class CudaHostConstructorTool:
         query_text = b"""
         (
             function_definition
-                (identifier) @function.name 
+                (identifier) @function.name
                 (parameters) @function.parameters
                 (
                     block
-                        (return_statement) @function.returns 
+                        (return_statement) @function.returns
                 )
                 (#eq? @function.name "initialize")
         ) @function
@@ -1157,23 +1216,22 @@ class CudaHostConstructorTool:
 
             if missing:
                 raise Exception(
-                    "The following kernel arguments were not found among initialize return variables: "
-                    + ", ".join(missing)
-                )
+                    "The following kernel arguments were not found among initialize return variables: " +
+                    ", ".join(missing))
 
             # Ensure counts match exactly
             if len(kernel_args) != len(returns_list):
-                raise Exception(
-                    f"Count mismatch: kernel has {len(kernel_args)} args but initialize returns {len(returns_list)} values."
-                )
+                raise Exception((f"Count mismatch: kernel has {len(kernel_args)} args but initialize "
+                                 f"returns {len(returns_list)} values."))
 
-            new_vars_str  = "return " + ", ".join(new_vars) + '\n'
-            new_vars_bytes = bytes(new_vars_str, "utf-8")        
+            new_vars_str = "return " + ", ".join(new_vars) + '\n'
+            new_vars_bytes = bytes(new_vars_str, "utf-8")
             span_start_all, _ = function_node.byte_range
             span_start_args, span_end_args = returns_node.byte_range
             span_start_args -= span_start_all
-            span_end_args -= span_start_all      
-            init_function = init_function[:span_start_args] + new_vars_bytes + init_function[span_end_args:]
+            span_end_args -= span_start_all
+            init_function = init_function[:span_start_args] + \
+                new_vars_bytes + init_function[span_end_args:]
 
         return init_function.decode(), new_vars
 
@@ -1186,17 +1244,17 @@ class CudaHostConstructorTool:
         for arg in return_vars_list:
             copy_vars += dedent(f'''
                                 {arg}_copy = make_copy({arg})''')
-        copy_vars = '\n'.join([' ' * 12 + l for l in copy_vars.splitlines()]) 
+        copy_vars = '\n'.join([' ' * 12 + line for line in copy_vars.splitlines()])
 
         verifies = ""
         for arg in return_vars_list:
             verifies += dedent(f'''
                                 if not verify({arg}, {arg}_copy):
                                     raise MisMatchError("Mismatch in {arg}!")''')
-        verifies = '\n'.join([' ' * 12 + l for l in verifies.splitlines()])
+        verifies = '\n'.join([' ' * 12 + line for line in verifies.splitlines()])
 
         main_function = dedent(f'''
-        def main():        
+        def main():
             # Initialize kernel inputs
             {return_vars} = initialize()
 
@@ -1234,41 +1292,42 @@ class CudaHostConstructorTool:
         ''')
 
         # Extract tester imports
-        globals_imports = extract_import_globals(self.minimal_host_code, language='python')
+        globals_imports = extract_import_globals(
+            self.minimal_host_code, language='python')
         includes += '\n' + globals_imports + '\n'
         includes += '\n' + define_epsilon + '\n'
 
         predefined_functions = dedent(r'''
         class MisMatchError(AssertionError):
             pass
-                                      
+
         def verify_tensors(output: torch.Tensor, expected: torch.Tensor):
             if output.shape != expected.shape:
                 raise ValueError(f"Shape mismatch: {output.shape} vs {expected.shape}")
-            
+
             diff = torch.abs(output - expected)
-            tol_mask = diff <= EPSILON 
+            tol_mask = diff <= EPSILON
             mismatches = (~tol_mask).nonzero(as_tuple=False)
-            
+
             if mismatches.numel() == 0:
                 return True
-            
+
             for idx in mismatches:
                 i = tuple(idx.tolist())
                 print(f"Mismatch at index {i}: output={output[i]}, expected={expected[i]}", file=sys.stderr)
                 break
-            
+
             return False
 
         def verify_scalars(output: int | float, expected: int | float):
             diff = output - expected
-            match = diff <= EPSILON 
-            
+            match = diff <= EPSILON
+
             if match:
                 return True
             else:
                 print(f"Mismatch: output={output}, expected={expected}", file=sys.stderr)
-            
+
             return False
 
         def verify(output, expected):
@@ -1285,22 +1344,24 @@ class CudaHostConstructorTool:
             else:
                 x_copy = x
             return x_copy
-                                      
+
         ''')
 
         defines_includes = (
             f'{includes}\n'
             f'{predefined_functions}\n'
         )
-    
+
         return defines_includes
-        
+
     def construct(self, minimal_host_code: str, kernel_code: str) -> str:
 
         self.kernel_code = kernel_code.replace('\\n', '\n')
-        self.minimal_host_code = minimal_host_code.replace('\\n', '\n') 
-        init_function, return_vars_list = self.parse_init_function(self.minimal_host_code, self.kernel_code)
-        reference_function = self.parse_reference_function(self.minimal_host_code, return_vars_list)
+        self.minimal_host_code = minimal_host_code.replace('\\n', '\n')
+        init_function, return_vars_list = self.parse_init_function(
+            self.minimal_host_code, self.kernel_code)
+        reference_function = self.parse_reference_function(
+            self.minimal_host_code, return_vars_list)
         defines_imports = self._construct_imports()
         main_function = self._construct_main_function(return_vars_list)
 
@@ -1313,11 +1374,11 @@ class CudaHostConstructorTool:
 
         return constructed_host_code
 
+
 if __name__ == "__main__":
 
     minimal_host_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/flash_attention/flash_attention.cpp'
     kernel_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/flash_attention/flash_attention_kernel.py'
-    
 
     minimal_host_code = '''
 #include <random>
@@ -1330,11 +1391,11 @@ std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, uint32_t,
 {
     uint32_t BLOCK_M = 64;
     uint32_t BLOCK_HEADDIM = 64; // Based on typical usage patterns
-    
+
     std::vector<float> acc_o(BLOCK_M * BLOCK_HEADDIM);
     std::vector<float> m_i(BLOCK_M);
     std::vector<float> lse_i(BLOCK_M);
-    
+
     std::mt19937 rng(std::random_device{}());
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
 
@@ -1361,13 +1422,13 @@ void cpu_reference(std::vector<float>& acc_o, std::vector<float>& m_i, std::vect
     kernel_code = '''
 extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc_o, __gm__ DT* m_i, __gm__ DT* lse_i, uint64_t BLOCK_M, uint64_t BLOCK_HEADDIM) {
     set_atomic_none();
-    
+
     // Allocate unified buffer memory pointers
     __ubuf__ DT* data_m = (__ubuf__ DT*)get_imm(0);
     __ubuf__ DT* data_lse = (__ubuf__ DT*)get_imm(1 * n_rows * sizeof(DT));
     __ubuf__ DT* data_temp = (__ubuf__ DT*)get_imm(2 * n_rows * sizeof(DT));
     __ubuf__ DT* data_out = (__ubuf__ DT*)get_imm(3 * n_rows * sizeof(DT));
-    
+
     // Copy data from global memory to unified buffer
     copy_gm_to_ubuf(data_m, m_i, 0, 1, (n_rows * sizeof(DT) + 31) / 32, 0, 0);
     copy_gm_to_ubuf(data_lse, lse_i, 0, 1, (n_rows * sizeof(DT) + 31) / 32, 0, 0);
@@ -1378,29 +1439,29 @@ extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc
 
     __VEC_SCOPE__ {
         vector_bool pred_all = pset_b32(PAT_ALL);
-        
+
         // Process each row
         uint16_t loop_count = (n_rows + VL_T - 1) / VL_T;
-        
+
         for (uint16_t i = 0; i < loop_count; ++i) {
             uint32_t elements_to_process = min((uint32_t)VL_T, (uint32_t)(n_rows - i * VL_T));
             vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
-            
+
             vector_f32 vreg_m;
             vector_f32 vreg_lse;
-            
+
             // Load data
             vlds(vreg_m, data_m, i * VL_T, NORM);
             vlds(vreg_lse, data_lse, i * VL_T, NORM);
-            
+
             // Compute m_i[i] - lse_i[i]
             vector_f32 vreg_diff;
             vsub(vreg_diff, vreg_m, vreg_lse, pred, MODE_ZEROING);
-            
+
             // Compute exp(m_i[i] - lse_i[i])
             vector_f32 vreg_exp;
             vexp(vreg_exp, vreg_diff, pred, MODE_ZEROING);
-            
+
             // Store result
             vsts(vreg_exp, data_temp, i * VL_T, NORM_B32, pred);
         }
@@ -1408,44 +1469,46 @@ extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc
 
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
-    
+
     // Process the data in vectorized fashion
     __VEC_SCOPE__ {
         vector_bool pred_all = pset_b32(PAT_ALL);
-        
+
         // Process each row
         for (uint16_t i = 0; i < (uint16_t)n_rows; i++) {
             uint16_t loop_count = (n_cols + VL_T - 1) / VL_T;
-            
+
             for (uint16_t j = 0; j < loop_count; ++j) {
                 uint32_t elements_to_process = min((uint32_t)VL_T, (uint32_t)(n_cols - j * VL_T));
                 vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
-                
+
                 vector_f32 vreg_result;
-                
+
                 // Load data
                 vlds(vreg_result, data_out + i * n_cols, j * VL_T, NORM);
-                
+
                 // Multiply with input
                 vmuls(vreg_result, vreg_result, data_temp[i], pred, MODE_ZEROING);
-                
+
                 // Store result
                 vsts(vreg_result, data_out + i * n_cols, j * VL_T, NORM_B32, pred);
             }
         }
     }
-    
+
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
-    
+
     // Copy result back to global memory
     copy_ubuf_to_gm(output_ptr, data_out, 0, 1, (n_rows * n_cols * sizeof(DT) + 31) / 32, 0, 0);
-    
+
     set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
     wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
 }
 '''
 
-    constructor = AscendHostConstructorTool(kernel_path=kernel_path, agent_use=True)
-    cosntructed_host_code = constructor.construct(minimal_host_code=minimal_host_code, kernel_code=kernel_code)
+    constructor = AscendHostConstructorTool(
+        kernel_path=kernel_path, agent_use=True)
+    cosntructed_host_code = constructor.construct(
+        minimal_host_code=minimal_host_code, kernel_code=kernel_code)
     print(cosntructed_host_code)

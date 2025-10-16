@@ -1,51 +1,46 @@
+from graphviz import Digraph
+import re
+from rich.panel import Panel
+from rich.console import Console
+from enum import IntEnum
+from kernel_mas import LOG_PATH
+import os
+import logging
 import sys
 sys.path.insert(0, '.')
 
-import logging
-import os
-from pathlib import Path
-from kernel_mas import LOG_PATH
-from enum import IntEnum
 
-from rich import box
-from rich.console import Console, Group
-from rich.panel import Panel
-from rich.rule import Rule
-from rich.syntax import Syntax
-from rich.table import Table
-from rich.text import Text
-from rich.tree import Tree
-import json
-import re
-from graphviz import Digraph
-
-def set_logger(dirname: str, name:str, level=logging.INFO) -> None:
+def set_logger(dirname: str, name: str, level=logging.INFO) -> None:
     """
     Configures the root logger to print out the log into a log file
     """
     os.makedirs(os.path.join(LOG_PATH, dirname), exist_ok=True)
     file_name = os.path.join(LOG_PATH, dirname, f'{name}.txt')
     logging.basicConfig(
-        level=level,  
-        format='%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s',  
+        level=level,
+        format='%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s',
         handlers=[
-            logging.FileHandler(file_name, mode='w'),  # mode w for overwriting the log file
+            # mode w for overwriting the log file
+            logging.FileHandler(file_name, mode='w'),
         ]
     )
 
+
 def get_logger(name: str, level=logging.INFO, enable_console: bool = True):
     """
-    Enable console logging 
+    Enable console logging
     """
     logger = logging.getLogger(name)
     if enable_console:
         stream_handler = logging.StreamHandler()
         stream_handler.setLevel(level)
-        stream_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s')
+        stream_formatter = logging.Formatter(
+            '%(asctime)s - %(levelname)s - %(filename)s - %(funcName)s - %(message)s')
         stream_handler.setFormatter(stream_formatter)
         logger.addHandler(stream_handler)
 
     return logger
+
 
 class LogLevel(IntEnum):
     OFF = -1  # No output
@@ -53,28 +48,32 @@ class LogLevel(IntEnum):
     INFO = 1  # Normal output (default)
     DEBUG = 2  # Detailed output
 
+
 def escape_code_brackets(text: str) -> str:
     """Escapes square brackets in code segments while preserving Rich styling tags."""
 
     def replace_bracketed_content(match):
         content = match.group(1)
         cleaned = re.sub(
-            r"bold|red|green|blue|yellow|magenta|cyan|white|black|italic|dim|\s|#[0-9a-fA-F]{6}", "", content
-        )
+            r"bold|red|green|blue|yellow|magenta|cyan|white|black|italic|dim|\s|#[0-9a-fA-F]{6}",
+            "",
+            content)
         return f"\\[{content}\\]" if cleaned.strip() else f"[{content}]"
 
     return re.sub(r"\[([^\]]*)\]", replace_bracketed_content, text)
 
 
 class AgentLogger:
-    def __init__(self, level: LogLevel = LogLevel.INFO, console: Console | None = None):
+    def __init__(self, level: LogLevel = LogLevel.INFO,
+                 console: Console | None = None):
         self.level = level
         if console is None:
             self.console = Console()
         else:
             self.console = console
 
-    def log(self, *args, level: int | str | LogLevel = LogLevel.INFO, **kwargs) -> None:
+    def log(self, *args, level: int | str |
+            LogLevel = LogLevel.INFO, **kwargs) -> None:
         """Logs a message to the console.
 
         Args:
@@ -86,9 +85,11 @@ class AgentLogger:
             self.console.print(*args, **kwargs)
 
     def log_error(self, error_message: str) -> None:
-        self.log(escape_code_brackets(error_message), style="bold red", level=LogLevel.ERROR)
+        self.log(escape_code_brackets(error_message),
+                 style="bold red", level=LogLevel.ERROR)
 
-    def log_task(self, content: str, title: str, level: LogLevel = LogLevel.INFO) -> None:
+    def log_task(self, content: str, title: str,
+                 level: LogLevel = LogLevel.INFO) -> None:
         self.log(
             Panel(
                 f"\n[bold]{escape_code_brackets(content)}\n",
@@ -100,7 +101,8 @@ class AgentLogger:
             level=level,
         )
 
-    def log_human_messages(self, content: str, level: LogLevel = LogLevel.INFO) -> None:
+    def log_human_messages(self, content: str,
+                           level: LogLevel = LogLevel.INFO) -> None:
         match = re.search(r'=+\s+Human\s+Message\s+=+', content)
         if match:
             _, end = match.span(0)
@@ -108,14 +110,15 @@ class AgentLogger:
         self.log(
             Panel(
                 f"\n[bold]{escape_code_brackets(content)}\n",
-                title=f"[bold]Human Message",
+                title="[bold]Human Message",
                 subtitle=None,
                 subtitle_align="left",
             ),
             level=level,
         )
 
-    def log_ai_messages(self, content: str, usage_metadata: dict, level: LogLevel = LogLevel.INFO) -> None:
+    def log_ai_messages(self, content: str, usage_metadata: dict,
+                        level: LogLevel = LogLevel.INFO) -> None:
         match = re.search(r'=+\s+Ai\s+Message\s+=+', content)
         if match:
             _, end = match.span(0)
@@ -135,7 +138,8 @@ class AgentLogger:
             level=level,
         )
 
-    def log_tool_messages(self, content: str, level: LogLevel = LogLevel.INFO) -> None:
+    def log_tool_messages(self, content: str,
+                          level: LogLevel = LogLevel.INFO) -> None:
         match = re.search(r'=+\s+Tool\s+Message\s+=+', content)
         if match:
             _, end = match.span(0)
@@ -149,7 +153,8 @@ class AgentLogger:
             level=level,
         )
 
-    def log_final_answer(self, content: str, title: str, level: LogLevel = LogLevel.INFO) -> None:
+    def log_final_answer(self, content: str, title: str,
+                         level: LogLevel = LogLevel.INFO) -> None:
         self.log(
             Panel(
                 f"\n{escape_code_brackets(content)}\n",
@@ -168,7 +173,8 @@ class AgentLogger:
         root_agent_name = root_agent_config["class"]
         root_agent_args = root_agent_config.get("params", {})
         agent_id = str(id(root_agent_config))  # unique per agent config dict
-        dot.node(agent_id, f"Agent: {root_agent_name}", shape="box", style="filled", color="lightblue")
+        dot.node(agent_id, f"Agent: {root_agent_name}",
+                 shape="box", style="filled", color="lightblue")
 
         # Add tools
         tools = root_agent_args.get("tools", [])
@@ -176,12 +182,12 @@ class AgentLogger:
             tool_name = tool.get("class", "UnknownTool")
             tool_id = str(id(tool))
             dot.node(tool_id,
-                    f"Tool: {tool_name}",
-                    shape="ellipse", 
-                    style="filled", 
-                    color="darkorange", 
-                    fillcolor="orange"
-                    )
+                     f"Tool: {tool_name}",
+                     shape="ellipse",
+                     style="filled",
+                     color="darkorange",
+                     fillcolor="orange"
+                     )
             dot.edge(agent_id, tool_id, label="calls")
 
         # Add subagents
@@ -195,11 +201,11 @@ class AgentLogger:
                 # sa.attr(label=sub_agent_name, style='dashed', color='lightgreen')
                 sa.attr(label=sub_agent_name,
                         style='filled',
-                        fillcolor='#90EE9030', 
+                        fillcolor='#90EE9030',
                         color='darkgreen'
                         )
                 self.visualize_agent_system(managed, dot=sa)
-            
+
             # Connect parent agent to sub-agent cluster root node
             dot.edge(agent_id, sub_agent_id, label="calls")
 

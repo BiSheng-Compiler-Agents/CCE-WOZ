@@ -10,7 +10,7 @@ from .prompts import dynamic_system_prompt
 from langchain.agents.middleware import (
     ToolCallLimitMiddleware,
     ModelCallLimitMiddleware,
-    SummarizationMiddleware, 
+    SummarizationMiddleware,
     ModelFallbackMiddleware,
     LLMToolSelectorMiddleware,
     TodoListMiddleware,
@@ -20,7 +20,7 @@ from langchain.agents.middleware import (
     ContextEditingMiddleware,
     ClearToolUsesEdit,
     FilesystemFileSearchMiddleware,
-    HumanInTheLoopMiddleware 
+    HumanInTheLoopMiddleware
 )
 
 __all__ = [
@@ -39,6 +39,7 @@ __all__ = [
     "ModelCallLimitMiddleware",
     "SummarizationMiddleware",
     "ModelFallbackMiddleware",
+    "TodoListMiddleware",
     "Planning",
     "LLMToolSelectorMiddleware",
     "ToolRetryMiddleware",

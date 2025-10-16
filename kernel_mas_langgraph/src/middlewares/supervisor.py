@@ -1,35 +1,21 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, '.')
-
-from typing import TYPE_CHECKING, Annotated, Literal, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-from langchain_core.messages import SystemMessage, ToolMessage, HumanMessage
-from langchain_core.tools import tool
-import os
-from kernel_mas_langgraph import PROMPT_PATH
-import yaml
-from typing import Any
-from langgraph.runtime import Runtime
-import json
-
-from langchain.agents.middleware.types import AgentMiddleware, AgentState
-from kernel_mas_langgraph.src.models import ChatOpenAI
-from textwrap import dedent
-import re
 from langchain.messages import RemoveMessage
+import re
+from textwrap import dedent
+from kernel_mas_langgraph.src.models import ChatOpenAI
+from langchain.agents.middleware.types import AgentMiddleware, AgentState
+from langgraph.runtime import Runtime
+from typing import Any
+import yaml
+from kernel_mas_langgraph import PROMPT_PATH
+import os
+from langchain_core.messages import SystemMessage, ToolMessage, HumanMessage
 
-from langchain.tools import InjectedToolCallId
-from kernel_mas_langgraph.src.utils import AgentLogger
 
 class Supervisor(AgentMiddleware):
     """Middleware that provides feedback to agents based on their actions and observations
 
     """
-    
+
     def __init__(
         self,
         *,
@@ -47,7 +33,8 @@ class Supervisor(AgentMiddleware):
         assert prompt_file, ValueError("prompt_file cannot be None!")
 
         with open(os.path.join(PROMPT_PATH, f'{prompt_file}.yaml'), 'r') as f:
-            self.system_message = SystemMessage(yaml.safe_load(f)['system_prompt'])
+            self.system_message = SystemMessage(
+                yaml.safe_load(f)['system_prompt'])
 
         self.supervisor = ChatOpenAI(openai_api_base=openai_api_base,
                                      openai_api_key=openai_api_key,
@@ -70,7 +57,7 @@ class Supervisor(AgentMiddleware):
         if isinstance(state["messages"][-1], ToolMessage):
             agent_message = state["messages"][-2]
             tool_message = state["messages"][-1]
-        else: # model did not call any tools
+        else:  # model did not call any tools
             return None
         observations = tool_message.content
         rag_output = len(re.findall("Retrieved documents:", observations)) != 0
@@ -89,7 +76,7 @@ class Supervisor(AgentMiddleware):
         messages = [
             self.system_message,
             HumanMessage(message)
-            ]
+        ]
         supervisor_feedback = self.supervisor.invoke(messages)
 
         new_tool_message = ToolMessage(
@@ -97,5 +84,5 @@ class Supervisor(AgentMiddleware):
             tool_call_id=tool_message.tool_call_id,
             name=tool_message.name
         )
-        
+
         return {"messages": [RemoveMessage(tool_message.id), new_tool_message]}

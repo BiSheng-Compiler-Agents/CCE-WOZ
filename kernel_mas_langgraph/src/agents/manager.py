@@ -1,28 +1,25 @@
-import sys
-sys.path.insert(0, '.')
-from langchain.tools import ToolRuntime
-from textwrap import dedent
-from kernel_mas_langgraph.src.agents import BaseAgent
-from langchain_core.language_models.chat_models import BaseChatModel
-from collections.abc import Callable, Sequence
-from langchain_core.tools import BaseTool
-from langchain_core.messages import SystemMessage, AnyMessage
-from typing import List
-from typing import Any
-from langchain.agents.middleware.types import AgentMiddleware, StateT_co, ResponseT, AgentState
-from langgraph.typing import ContextT
-from langgraph.types import Checkpointer
-from langchain.agents.structured_output import ResponseFormat
-from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
-from langchain.tools import tool
+from langgraph.store.base import BaseStore
+from langchain.agents.structured_output import ResponseFormat
+from langgraph.types import Checkpointer
+from langgraph.typing import ContextT
+from langchain.agents.middleware.types import AgentMiddleware, StateT_co, ResponseT, AgentState
+from typing import Any
+from langchain_core.messages import SystemMessage
+from langchain_core.tools import BaseTool
+from collections.abc import Callable, Sequence
+from langchain_core.language_models.chat_models import BaseChatModel
+from kernel_mas_langgraph.src.agents import BaseAgent
+
 
 class Manager(BaseAgent):
     def __init__(self,
                  model: str | BaseChatModel,
-                 tools: Sequence[BaseTool | Callable | dict[str, Any]] | None = None,
+                 tools: Sequence[BaseTool | Callable |
+                                 dict[str, Any]] | None = None,
                  system_prompt: str | SystemMessage | None = None,
-                 middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (),
+                 middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (
+                 ),
                  response_format: ResponseFormat[ResponseT] | type[ResponseT] | None = None,
                  state_schema: type[AgentState[ResponseT]] | None = None,
                  context_schema: type[ContextT] | None = None,
@@ -51,8 +48,8 @@ class Manager(BaseAgent):
             name=name,
             cache=cache,
             **kwargs
-            )
-   
+        )
+
     @property
     def agent_call(self):
         pass

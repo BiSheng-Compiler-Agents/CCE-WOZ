@@ -1,0 +1,76 @@
+pipeline {
+    agent { label 'ptlabcy01' }
+    options {
+        ansiColor('xterm')
+    }
+    environment {
+        PYTHONPATH = "${WORKSPACE}:${env.PYTHONPATH}"
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout([
+                    $class: 'GitSCM',
+                    branches: [[name: "*/${env.gitlabSourceBranch}"]],
+                    userRemoteConfigs: [[
+                        url: env.gitlabSourceRepoSshURL,
+                        credentialsId: scm.userRemoteConfigs[0].credentialsId
+                    ]]
+                ])           
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh 'conda env create -f kernel_mas_langgraph/environment.yml -n agentenv'
+                sh 'conda activate agentenv'
+            }
+        }
+
+        stage('Lint with flake8') {
+            steps {
+                script {
+                    sh 'flake8 kernel_mas_langgraph/src/ kernel_mas_langgraph/flow/ --max-line-length=120 --count --statistics'
+                }
+            }
+        }
+        
+        // stage('Static Type Check with mypy') {
+        //     steps {
+        //         script {
+        //             sh 'mypy kernel_mas_langgraph/src/ kernel_mas_langgraph/flow/'
+        //         }
+        //     }
+        // }
+
+        stage('Unit Tests') {
+            steps {
+                script {
+                    // Run pytest with JUnit XML output for Jenkins
+                    sh "pytest tests/ --junit-xml=reports/junit.xml"
+                }
+            }
+        }
+    }
+
+    post {
+        always {            
+            // Publish test results [citation:9]
+            junit allowEmptyResults: true, 
+                  testResults: 'reports/*.xml'
+            
+            // Archive reports as artifacts
+            archiveArtifacts artifacts: 'reports/**', 
+                            fingerprint: true
+        }
+
+        success {
+            updateGitlabCommitStatus(name: 'T-LLM-SmokeTest', state: 'success')
+            echo '✅ All tests passed!'
+        }
+        failure {
+            updateGitlabCommitStatus(name: 'T-LLM-SmokeTest', state: 'failed')
+            echo '❌ Tests failed. Check reports for details.'
+        }
+    }
+}

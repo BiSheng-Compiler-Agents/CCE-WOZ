@@ -1,5 +1,4 @@
-from langchain.agents import AgentState
-from langchain.agents.middleware import before_model, wrap_model_call, ModelRequest, ModelResponse
+from langchain.agents.middleware import ModelRequest, ModelResponse
 from langgraph.runtime import Runtime
 from typing import Any, Callable
 from kernel_mas_langgraph.src.utils import AgentLogger
@@ -8,10 +7,12 @@ from langchain.agents.middleware.types import AgentState, PrivateStateAttr
 from typing import Annotated
 from langchain.agents.middleware.types import AgentMiddleware
 
+
 class FSMState(AgentState):
     fsm_state: Annotated[int | None, PrivateStateAttr]
     fsm_state_transition: Annotated[int | None, PrivateStateAttr]
     fsm_state_steps: Annotated[int | None, PrivateStateAttr]
+
 
 class FSMStateTypes(Enum):
     TRITON_INIT = auto()
@@ -24,6 +25,7 @@ class FSMStateTypes(Enum):
     OPTIMIZED = auto()
     PARTITIONED = auto()
     COMBINED = auto()
+
 
 FSM_CONFIG_CCE = {
     "manager": {
@@ -91,9 +93,11 @@ FSM_CONFIG_CCE = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever',
+                                 'triton_language_search', 'instruction_retriever', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
-            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load']
+            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever', 'example_retriever',
+                                   'triton_language_search', 'instruction_retriever', 'file_load']
         }
     },
     "optimizer_manager": {
@@ -138,7 +142,8 @@ FSM_CONFIG_CCE = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever',
+                                 'instruction_retriever', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
             FSMStateTypes.TESTED: ['debugger']
         }
@@ -202,9 +207,11 @@ FSM_CONFIG_TRITON = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever',
+                                 'triton_language_search', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
-            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load']
+            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever',
+                                   'example_retriever', 'triton_language_search', 'file_load']
         }
     },
     "optimizer_manager": {
@@ -249,7 +256,8 @@ FSM_CONFIG_TRITON = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever',
+                                 'example_retriever', 'triton_language_search', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
             FSMStateTypes.TESTED: ['debugger']
         }
@@ -259,19 +267,21 @@ FSM_CONFIG_TRITON = {
 # can use hook_config in before model and after model middlewares to add conditional edges
 # Available: end, tools, model
 # state_schema in these decorators DO NOT overwrite agent's state_schema
-# returning none in these function with stream_mode="values" breaks the flow. Must return dict. 
+# returning none in these function with stream_mode="values" breaks the flow. Must return dict.
 # Any state schema defined in middlewares, is added to the global schema and can be accessed anywhere.
 # Any return (key, value) key must be defined somewhere in schemas otherwise it won't persist.
-# Can only jump between nodes in middlewares (not tools) by specifying can_jump_to
+# Can only jump between nodes in middlewares (not tools) by specifying
+# can_jump_to
+
 
 class FSM(AgentMiddleware):
 
-    state_schema=FSMState
+    state_schema = FSMState
 
     def __init__(self, dsl: str, **kwargs):
 
         self.logger = AgentLogger()
-        self.dsl = dsl 
+        self.dsl = dsl
         if dsl == "triton":
             self.fsm_config = FSM_CONFIG_TRITON
         elif dsl == "cce":
@@ -279,7 +289,8 @@ class FSM(AgentMiddleware):
         else:
             raise ValueError(f"Unknown dsl: {dsl}")
 
-    def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any]:
+    def before_model(self, state: AgentState,
+                     runtime: Runtime) -> dict[str, Any]:
         """Update states of agents before sending model requests"""
 
         agent = runtime.context["agent"]
@@ -291,7 +302,8 @@ class FSM(AgentMiddleware):
             elif input_type == '.cce':
                 default_val = FSMStateTypes.CCE_INIT
             else:
-                raise ValueError(f"Unknown value for input kernel file extenstion: {input_type}!")
+                raise ValueError(
+                    f"Unknown value for input kernel file extenstion: {input_type}!")
         fsm_state = state.get("fsm_state", default_val)
         fsm_state_transition = state.get("fsm_state_transition", 0)
         fsm_state_steps = state.get("fsm_state_steps", -1)
@@ -299,8 +311,10 @@ class FSM(AgentMiddleware):
         agent_fsm_config = self.fsm_config.get(agent, None)
         if agent_fsm_config:
             agent_fsm_config_transitions = agent_fsm_config["transitions"][fsm_state]
-            if not agent_fsm_config_transitions.get(fsm_state_transition, None):
-                raise ValueError(f"Unknown transition in state {fsm_state}: {fsm_state_transition}")
+            if not agent_fsm_config_transitions.get(
+                    fsm_state_transition, None):
+                raise ValueError(
+                    f"Unknown transition in state {fsm_state}: {fsm_state_transition}")
             new_fsm_state = agent_fsm_config_transitions[fsm_state_transition]
             if new_fsm_state != fsm_state:
                 fsm_state = new_fsm_state
@@ -308,10 +322,15 @@ class FSM(AgentMiddleware):
                 fsm_state_steps = 0
 
         fsm_state_steps += 1
-        self.logger.log(f"Number of steps spent in state {fsm_state.name}: {fsm_state_steps}")
+        self.logger.log(
+            f"Number of steps spent in state {fsm_state.name}: {fsm_state_steps}")
 
-        # Must return values in order to update them, overwriting them inside function does not change values in schema
-        return {"fsm_state": fsm_state, "fsm_state_transition": fsm_state_transition, "fsm_state_steps": fsm_state_steps}
+        # Must return values in order to update them, overwriting them inside
+        # function does not change values in schema
+        return {
+            "fsm_state": fsm_state,
+            "fsm_state_transition": fsm_state_transition,
+            "fsm_state_steps": fsm_state_steps}
 
     def wrap_model_call(
         self,
@@ -327,6 +346,7 @@ class FSM(AgentMiddleware):
         agent_fsm_config = self.fsm_config.get(agent, None)
         if agent_fsm_config:
             valid_tools = agent_fsm_config["valid_tools"][fsm_state]
-            relevant_tools = list(filter(lambda x: x.name in valid_tools, request.tools))
+            relevant_tools = list(
+                filter(lambda x: x.name in valid_tools, request.tools))
 
         return handler(request.override(tools=relevant_tools))

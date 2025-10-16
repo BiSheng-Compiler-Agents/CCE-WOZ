@@ -1,9 +1,6 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, '.')
-
-from langchain.agents.middleware import wrap_model_call, ModelRequest, ModelResponse
 from typing import Callable
+from langchain.agents.middleware import wrap_model_call, ModelRequest, ModelResponse
+
 
 @wrap_model_call
 def dynamic_model(
@@ -11,12 +8,13 @@ def dynamic_model(
     handler: Callable[[ModelRequest], ModelResponse],
 ) -> ModelResponse:
     # Use different model based on conversation length
-#    if len(request.messages) > 10:
-#        model = complex_model
-#     else:
-#        model = simple_model
-#     return handler(request.override(model=model))
+    #    if len(request.messages) > 10:
+    #        model = complex_model
+    #     else:
+    #        model = simple_model
+    #     return handler(request.override(model=model))
     pass
+
 
 @wrap_model_call
 def add_context(

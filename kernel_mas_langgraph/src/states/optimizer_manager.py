@@ -1,5 +1,4 @@
-from langchain.agents.middleware.types import AgentState, PrivateStateAttr, OmitFromInput, OmitFromOutput
-from langgraph.channels.ephemeral_value import EphemeralValue
+from langchain.agents.middleware.types import AgentState, PrivateStateAttr, OmitFromInput
 from typing import Annotated
 
 

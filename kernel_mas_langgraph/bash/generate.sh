@@ -6,6 +6,11 @@ if ! command -v python >/dev/null 2>&1; then
 else
     PYTHON=$(command -v python)
 fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+export PYTHONPATH="$PROJECT_ROOT"
+
 kernels=$(jq -r '.kernels[]' kernel_mas_langgraph/bash/tests.json)
 config=$(jq -r '.config' kernel_mas_langgraph/bash/tests.json)
 repeat=$(jq -r '.repeat' kernel_mas_langgraph/bash/tests.json)
