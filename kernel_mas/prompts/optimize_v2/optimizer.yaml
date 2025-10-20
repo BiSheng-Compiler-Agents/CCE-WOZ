@@ -260,34 +260,34 @@ system_prompt: |-
         - **Wrong**: `copy_ubuf_to_gm(max_val_ub_ptr, &max_val, ...)`
         - **Right**: Operate entirely on UB buffers for vector-scalar transfers
 
-    25. Pipelines and sync rules
-    - Only use: `PIPE_V` (vector), `PIPE_MTE1/2/3` (DMA).
-    - GM→UB loads on **PIPE_MTE2**; UB→GM stores on **PIPE_MTE3** (MTE1 optional for auxiliary copies).
-    - Always sync with `set_flag(src,dst,EVENT_IDx)` / `wait_flag(src,dst,EVENT_IDx)` **after** the **last** GM to UB transfer.
-        ```
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        ```
-    - Always sync with `set_flag(src,dst,EVENT_IDx)` / `wait_flag(src,dst,EVENT_IDx)` **before** the **last** UB to GM transfer.
-        ```
-        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
-        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
-        ```
-    - Structural Example (Function args are left empty, but you have to correctly fill them in):
-    ```
-    copy_gm_to_ubuf();
-    set_flag(); 
-    wait_flag(); // sync DMA→UB
+    25. **Always** follow synchronization rules listed below. 
+        a) Only use: `PIPE_V` (vector), `PIPE_MTE1/2/3` (DMA).
+        b) GM→UB loads on **PIPE_MTE2**; UB→GM stores on **PIPE_MTE3** (MTE1 optional for auxiliary copies).
+        c) Always sync with `set_flag(src,dst,EVENT_IDx)` / `wait_flag(src,dst,EVENT_IDx)` **after** the **last** GM to UB transfer.
+            ```
+            set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            ```
+        d) Always sync with `set_flag(src,dst,EVENT_IDx)` / `wait_flag(src,dst,EVENT_IDx)` **before** the **last** UB to GM transfer.
+            ```
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+            ```
+        e) Structural Example (Function args are left empty, but you have to correctly fill them in):
+            ```
+            copy_gm_to_ubuf();
+            set_flag(); 
+            wait_flag(); // sync DMA→UB
 
-    __VEC_SCOPE__ {}  // vector operations 
-    __VEC_SCOPE__ {}  // vector operations 
-    __VEC_SCOPE__ {}  // vector operations 
+            __VEC_SCOPE__ {}  // vector operations 
+            __VEC_SCOPE__ {}  // vector operations 
+            __VEC_SCOPE__ {}  // vector operations 
 
-    set_flag(); 
-    wait_flag(); // sync DMA→UB
-    copy_ubuf_to_gm();
-    ```
-    - Do **NOT** use set_flag and wait_flag in between vector scopes
+            set_flag(); 
+            wait_flag(); // sync DMA→UB
+            copy_ubuf_to_gm();
+            ```
+        f) Do **NOT** use set_flag and wait_flag in between vector scopes
     26. You can retrieve ANY vector thread instruction guides using `retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps. 
         - For example, to ask for guide about vmuls, you must ask: Guide for instruction vmuls.
         - Similarly, you can get the guides for all other instructions.
@@ -328,6 +328,7 @@ system_prompt: |-
         ```
         size_t VL_T = 256 / sizeof(float);
         ```
+
 
     Now Begin!
 

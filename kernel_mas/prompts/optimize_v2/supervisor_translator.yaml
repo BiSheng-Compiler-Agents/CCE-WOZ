@@ -51,6 +51,18 @@ system_prompt: |-
     copy_ubuf_to_gm(global output ptr + offset, ubuf_addr_out, ..., ..., ..., ... ,...);
     ```
     18. Always ensure that the agent is not hardcoding column/row size like using MAX_COLS or MAX_ROWS, use the given inputs instead.
+    19. Always ensure that the unified buffer allocation is done correctly, here are the things to check for:
+      a) __ubuf__ DT* array_name = ... // __ubuf__ qualifier has to go before DT*
+      b) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(...) // need to perform type cast with memory scope qualifier to get_imm() to give valid UB memory address
+      c) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(offset) // offset values are in bytes, should be derived from inputs. The only valid hardcoded offset is 0. 
+        ``` right 
+        __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(elements_to_process * sizeof(DT)); // valid
+        __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(0); // valid
+        ```
+
+        ``` wrong
+        __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(64  * sizeof(DT)); //cannot hardcode 64 as elements_to_process 
+        ```
 
 planning:
   initial_facts: |-

@@ -171,19 +171,29 @@ system_prompt: |-
             .
         }
         26. If the kernel needs a variable-sized per-block array (size depends on runtime block_size, n_cols, etc.), allocate that array in Unified Buffer (UB), and follow rule 27 and rule 28. Otherwise, stream from Global Memory (GM) (UB optional for tiling/perf only) and ignore rule 27 and 28.
-        27. For unified buffer allocation, use the get_imm() function. See the examples below:
-            Correct:
-            ```
-            __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
-            __ubuf__ float* data_in = (__ubuf__ float*)get_imm(elements_to_process * sizeof(DT)); // allocates bytes starting from address elements_to_process * sizeof(DT) in UB
-            ```
-            Incorrect:
-            ```
-            float* __ubuf__ ubuf = (float* __ubuf__)get_imm(0); // float* in front of __ubuf__ is incorrect
-            float* ubuf = (float*)ubuf_offset; // did not use __ubuf__ and get_imm()
-            float* __ubuf__ data_in = (__ubuf__ float*)get_imm(1); // allocating 1 byte is not enough, use elements_to_process * sizeof(DT) 
-            ```
-            Ensure to allocate memory for data_in and data_out, and that it is used by the DMA transfer functions. 
+        27. In order to appropriately allocate a unified buffer address, follow the rules below:
+            a) __ubuf__ DT* array_name = ... // __ubuf__ qualifier has to go before DT*
+            b) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(...) // need to perform type cast with memory scope qualifier to get_imm() to give valid UB memory address
+            c) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(offset) // offset values are in bytes, should be derived from inputs. The only valid hardcoded offset is 0. 
+            d) If you allocate space in unified buffer, use it, otherwise do not allocate the space.
+            e) Consider the following right and wrong examples:
+                Correct:
+                ```
+                __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
+
+                elements_to_process = ...
+                __ubuf__ float* data_in = (__ubuf__ float*)get_imm(elements_to_process * sizeof(DT)); // allocates bytes starting from address elements_to_process * sizeof(DT) in UB
+
+                //assume var1 is an argument passed into the kernel
+                __ubuf__ float* data_in = (__ubuf__ float*)get_imm(var1 * sizeof(DT)); 
+                ```
+                Incorrect:
+                ```
+                float* __ubuf__ ubuf = (float* __ubuf__)get_imm(0); // float* in front of __ubuf__ is incorrect
+                float* ubuf = (float*)ubuf_offset; // did not use __ubuf__ and get_imm()
+                float* __ubuf__ data_in = (__ubuf__ float*)get_imm(1); // allocating 1 byte is not enough, use elements_to_process * sizeof(DT) 
+                __ubuf__ float* ubuf_output = (__ubuf__ float*)get_imm(int * sizeof(float)); //do not hardcode any integer as the elements to process
+                ```
         28. When transferring data from global memory into shared memory, instead treat that as a GM to unified buffer (UB) DMA transfer using copy_gm_to_ubuf(); and anytime results are written back to global, emit a UB to GM transfer using copy_ubuf_to_gm().
             ```
             copy_gm_to_ubuf(data_in, input_ptr + row_idx * n_cols, 0, 1, (num_elements * sizeof(float) + 31) / 32, 0, 0); 
@@ -204,8 +214,16 @@ system_prompt: |-
             ```
             extern "C" __global__ [aicore] void add_kernel(__gm__ float* ouput_ptr, __gm__ float* input_ptr, uint64_t var1, uint64_t var2) {} //var1 and var2 are just for demonstration, replace them with the name/type of the given kernel
             ```
-        31. Always compute the number of elements to process for each block, it should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors. Ensure both variables are of uint64_t type. 
-
+        31. Always compute the number of elements to process for each block, it should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors. Ensure both variables are of uint64_t type.
+        32. **MUST FOLLOW** When processing loops, ensure that you are never comparing a value that you are not incrementing, otherwise you will cause the kernel to hang. For example:
+            wrong:
+            ``` 
+            for (uint64_t row_idx = row_start; row_idx < n_rows; row_step += row_step) {} // need to increment row_idx not row_step, this will cause kernel to hang
+            ```
+            correct:
+            ```
+            for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {} //increments row_idx by row_step
+            ``` 
 
     Here are the additional rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.

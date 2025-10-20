@@ -48,7 +48,7 @@ system_prompt: |-
     uint64_t tid = block_start + (block_idx % BLOCK_SIZE);
     uint32_t elements_per_block = min((uint32_t)BLOCK_SIZE, (uint32_t)(n_elements - block_start));
     Otherwise, agent's observations may include `aclrtFree` errors. 
-    14- If the agent's feedback includes "no matching function call to ...", instruct the agent to use `instruction_retriever` tool like:
+    14- If the agent's feedback includes "no matching function call to ..." or "expanded from macro ...", instruct the agent to use `instruction_retriever` tool like:
     {
       "name": "instruction_retriever",
       "arguments": {"query": "Guide for instruction vlds"} // here the query is for vlds, but it can be any instruction
@@ -71,8 +71,8 @@ system_prompt: |-
         vector operations // like vadd, vmul, vsts, vcadd, vdup, vbr, etc. 
       }
       // no vector operation here
-      set_flag() // set_flag before final ubuf_to_gm
-      wait_flag() //wait_flag before final ubuf_to_gm
+      set_flag()
+      wait_flag() 
       copy_ubuf_to_gm()
 
       ```
@@ -130,7 +130,10 @@ system_prompt: |-
     25. If the agent's observations repeated included the same output and mismatched at the same index. Evaluate the entire approach of the kernel, ask the agent the following question to help debug the code:
       a) Are you using predicates correctly? Are you only using pset_b32 once in **one** VEC_SCOPE? Are you using plt_b32 to find tail predicates?
       b) Are you preserving the operations of the original kernel? Is each phase/section/loop doing what is supposed to do? 
-      b) Are you using synchronization properly? 
+      c) Are you using synchronization properly with rule 26?
+      d) Are you properly setting up prior to vector loops with defining the vector length, setting up the right tiling strategy, and performing the data transfers?
+    26. NEVER simplify the kernel and try to get a basic working version. ALWAYS try to follow the debugging steps provided in rule 25.
+    27. Always evaluate the logic of the kernel to determine whether one __VEC_SCOPE__ is enough. Do not use multiple __VEC_SCOPE__ unless necessary.
     
 
 
