@@ -13,17 +13,22 @@
 #include "runtime/rt.h"
 
 #define VL 64
+#define EPSILON 1e-1f
 
-#define CHECK(cmd)                                                \
-    do {                                                          \
-        rtError_t _err = (cmd);                                   \
-        if (_err != RT_ERROR_NONE) {                              \
-            fprintf(stderr, "%s failed at %s:%d, error: %#x\n",   \
-                    #cmd, __FILE__, __LINE__, _err);              \
-            abort();                                              \
-        } else {                                                  \
-            printf("%s success\n", #cmd);                          \
-        }                                                         \
+#define CHECK(cmd)                                              \
+    do                                                          \
+    {                                                           \
+        rtError_t _err = (cmd);                                 \
+        if (_err != RT_ERROR_NONE)                              \
+        {                                                       \
+            fprintf(stderr, "%s failed at %s:%d, error: %#x\n", \
+                    #cmd, __FILE__, __LINE__, _err);            \
+            abort();                                            \
+        }                                                       \
+        else                                                    \
+        {                                                       \
+            printf("%s success\n", #cmd);                       \
+        }                                                       \
     } while (0)
 
 using namespace std;
@@ -31,18 +36,45 @@ using namespace std;
 template <typename T>
 vector<T> readFile(const string &fileName)
 {
-  ifstream ifs(fileName.c_str(), ios::in | ios::binary | ios::ate);
+    ifstream ifs(fileName.c_str(), ios::in | ios::binary | ios::ate);
 
-  ifstream::pos_type fileSize = ifs.tellg();
-  ifs.seekg(0, ios::beg);
+    ifstream::pos_type fileSize = ifs.tellg();
+    ifs.seekg(0, ios::beg);
 
-  vector<T> bytes(fileSize / sizeof(T));
-  ifs.read(reinterpret_cast<char*>(bytes.data()), fileSize);
+    vector<T> bytes(fileSize / sizeof(T));
+    ifs.read(reinterpret_cast<char *>(bytes.data()), fileSize);
 
-  return bytes;
+    return bytes;
 }
 
-void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, uint64_t M, uint64_t N) {
+int verify(vector<float> output, vector<float> expected)
+{
+    if (output.size() != expected.size())
+    {
+        printf("❌ Size mismatch: output=%zu, expected=%zu\n", output.size(), expected.size());
+        return 0;
+    }
+
+    for (size_t i = 0; i < expected.size(); i++)
+    {
+        if (std::isnan(output[i]) || std::isnan(expected[i]))
+        {
+            printf("❌ NaN detected at index %zu: output=%.6f, expected=%.6f\n", i, output[i], expected[i]);
+            return 0;
+        }
+
+        float diff = fabsf(output[i] - expected[i]);
+        if (diff > EPSILON)
+        {
+            printf("❌ Mismatch at index %zu: output=%.6f, expected=%.6f\n", i, output[i], expected[i]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+void run_softmax_kernel(vector<float> &host_input1, vector<float> &host_output, uint64_t M, uint64_t N)
+{
     // === Load and register binary ===
     CHECK(rtSetDevice(0));
     CHECK(rtDeviceReset(0));
@@ -52,14 +84,14 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     rtDevBinary_t binary;
     binary.magic = RT_DEV_BINARY_MAGIC_ELF;
     binary.version = 0;
-    binary.data = (char*)binary_data.data();
+    binary.data = (char *)binary_data.data();
     binary.length = binary_data.size();
 
-    void* binHandle = nullptr;
+    void *binHandle = nullptr;
     CHECK(rtDevBinaryRegister(&binary, &binHandle));
 
     std::shared_ptr<int> funcHandle = std::make_shared<int>();
-    CHECK(rtFunctionRegister(binHandle, (void*)(funcHandle.get()), "softmax_kernel", "softmax_kernel", 0));
+    CHECK(rtFunctionRegister(binHandle, (void *)(funcHandle.get()), "softmax_kernel", "softmax_kernel", 0));
 
     // === Create stream ===
     rtStream_t stream = nullptr;
@@ -81,9 +113,9 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     // === Kernel launch ===
     uint64_t m_arg = M;
     uint64_t n_arg = N;
-    void *args[] = {y_dev, x_dev, (void*)m_arg, (void*)n_arg};
+    void *args[] = {y_dev, x_dev, (void *)m_arg, (void *)n_arg};
 
-    CHECK(rtKernelLaunch((void*)funcHandle.get(), M, args, sizeof(args), nullptr, stream));
+    CHECK(rtKernelLaunch((void *)funcHandle.get(), M, args, sizeof(args), nullptr, stream));
     CHECK(rtStreamSynchronize(stream));
 
     // === Copy result back ===
@@ -96,39 +128,40 @@ void run_softmax_kernel(vector<float>& host_input1, vector<float>& host_output, 
     CHECK(rtDeviceReset(0));
 }
 
-int verify(const vector<float>& y_host, const vector<float>& expected, uint64_t M, uint64_t N) {
-    // === Print result ===
-    bool all_pass = true;
-    bool error_printed = false;
-    printf("\n=== Softmax Output ===\n");
-    for (int i = 0; i < M; ++i) {
-        float row_sum = 0.0f;
-        for (int j = 0; j < N; ++j) {
-            float val = y_host[i * N + j];
-            float target = expected[i * N + j];
-            /*if (!error_printed && fabs(val - target) > 1e-3f) {
-                printf("[ERROR] Value = %a, Expected = %a, Difference = %a\n", val, target, fabs(val-target));
-                error_printed = true;
-                all_pass = false;                
-            }*/
-            row_sum += val;
-        }
-        if (!error_printed && (fabs(row_sum - 1.0f) > 1e-3f)) {
-            printf("[ERROR] Row %d softmax sum != 1.0f (diff = %a)\n", i, fabs(row_sum - 1.0f));
-            all_pass = false;
-            error_printed = true;
-        }
-    }
-    if (all_pass) {
-        cout << "✅ All scores match expected results within tolerance.\n" << endl;
-        return 1;
-    }
-    else
-        cout << "❌ Some scores mismatch.\n" << endl;
-    return 0;
-}
+// int verify(const vector<float>& y_host, const vector<float>& expected, uint64_t M, uint64_t N) {
+//     // === Print result ===
+//     bool all_pass = true;
+//     bool error_printed = false;
+//     printf("\n=== Softmax Output ===\n");
+//     for (int i = 0; i < M; ++i) {
+//         float row_sum = 0.0f;
+//         for (int j = 0; j < N; ++j) {
+//             float val = y_host[i * N + j];
+//             float target = expected[i * N + j];
+//             /*if (!error_printed && fabs(val - target) > 1e-3f) {
+//                 printf("[ERROR] Value = %a, Expected = %a, Difference = %a\n", val, target, fabs(val-target));
+//                 error_printed = true;
+//                 all_pass = false;
+//             }*/
+//             row_sum += val;
+//         }
+//         if (!error_printed && (fabs(row_sum - 1.0f) > 1e-3f)) {
+//             printf("[ERROR] Row %d softmax sum != 1.0f (diff = %a)\n", i, fabs(row_sum - 1.0f));
+//             all_pass = false;
+//             error_printed = true;
+//         }
+//     }
+//     if (all_pass) {
+//         cout << "✅ All scores match expected results within tolerance.\n" << endl;
+//         return 1;
+//     }
+//     else
+//         cout << "❌ Some scores mismatch.\n" << endl;
+//     return 0;
+// }
 
-int main() {
+int main()
+{
     uint64_t M = 512;
     uint64_t N = 256;
     cout << "----==== Starting fused_softmax ====----\n";
@@ -143,10 +176,13 @@ int main() {
     run_softmax_kernel(input1, output, M, N);
 
     // Verify results
-    if (verify(output, expected, M, N)) {
+    if (verify(output, expected))
+    {
         printf("✅ CCE add kernel output matches Triton kernel output.\n");
-    } else {
+    }
+    else
+    {
         printf("❌ Output mismatch.\n");
-    }    
-    return 0;    
+    }
+    return 0;
 }

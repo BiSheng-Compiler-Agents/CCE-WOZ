@@ -59,8 +59,10 @@ class VLLMModelClient(Model):
         self.api_url = api_base
         self.kwargs = kwargs
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
-        self.temperature = kwargs.get('temperature', 0.2)
-        self.top_p = kwargs.get('top_p', 0.95)
+        self.temperature = kwargs.get('temperature', 1.0)
+        self.top_p = kwargs.get('top_p', 1.0)
+        self.top_k = kwargs.get('top_k', 0)
+        self.repitition_penalty = kwargs.get("repitition_penalty", 1.0)
         self.max_completion_tokens = kwargs.get('max_completion_tokens', 3000)
         self.max_model_len = kwargs.get('max_model_len', 30000)
         self.max_tokens = self.max_model_len - self.max_completion_tokens  # leave some room for response
@@ -154,18 +156,18 @@ class VLLMModelClient(Model):
                     continue  # Skip invalid JSON
             
             if json_data_list != []:
-                if len(json_data_list) > 1:
-                    raise Exception("You tried to call tools more than once! Include only one tool call in your response.")
-                json_data = json_data_list[-1]
-                name = json_data.get("name")
-                arguments = safe_parse_json(json_data.get("arguments"))
-                tool_calls.append(
-                    ChatMessageToolCall(
-                        id="".join(random.choices("0123456789", k=5)),
-                        type="function",
-                        function=ChatMessageToolCallFunction(name=name, arguments=arguments),
+                # if len(json_data_list) > 1:
+                #     raise Exception("You tried to call tools more than once! Include only one tool call in your response.")
+                for json_data in json_data_list:
+                    name = json_data.get("name")
+                    arguments = safe_parse_json(json_data.get("arguments"))
+                    tool_calls.append(
+                        ChatMessageToolCall(
+                            id="".join(random.choices("0123456789", k=5)),
+                            type="function",
+                            function=ChatMessageToolCallFunction(name=name, arguments=arguments),
+                        )
                     )
-                )
             else:
                 match = None
                 if "<tool_call>" in content_str:
@@ -219,9 +221,9 @@ class VLLMModelClient(Model):
                         except Exception: 
                             pass
             if tool_calls == []:
-                raise Exception('''Could not find any tool call with format {"name": ..., "arguments": ...} in your response!
-                            Please include a correct tool call in your response in format {"name": ..., "arguments": ...} with no extra text around it.
-                            The tool call must be parsable by json.loads.''')
+                raise Exception('''Could not find a correct tool call with format {"name": ..., "arguments": ...} in your response!
+                            Please include a correct tool call in your response with format {"name": ..., "arguments": ...} with no extra text around it.
+                            The tool call must be parsable by json.loads. Ensure all braces {} are balanced.''')
 
             return ChatMessage(
                 role="assistant",
@@ -304,7 +306,6 @@ class VLLMModelClient(Model):
             messages=messages,
             stop_sequences=stop_sequences,
             grammar=grammar,
-
             flatten_messages_as_text=True,
             **kwargs,
         )
@@ -322,6 +323,8 @@ class VLLMModelClient(Model):
             "max_tokens": self.max_completion_tokens,
             "temperature": self.temperature,
             "top_p": self.top_p,
+            "top_k": self.top_k,
+            "repitition_penalty": self.repitition_penalty,
             "guided_json": json_schema,
             "truncate_prompt_tokens": self.max_tokens
         }

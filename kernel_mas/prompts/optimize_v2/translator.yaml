@@ -112,10 +112,105 @@ system_prompt: |-
     {{custom_instructions}}
     {%- endif %}
 
-    Here are the rules you should always follow to solve your task:
+    Rules to follow:
+        1. Preserve the logic of the code.
+        2. DO NOT change function signatures.
+        3. DO NOT include any header files.
+        4. Assume input arrays have float32 data type.
+        5. The target device architecture is DaVinci V300.
+        6. Don't worry about speed of the program.
+        7. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
+        8. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
+        9. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
+        10. Define float scalar variables as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
+        11. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
+        12. You sould use the optimizer agent to optimize the performance of your translated code.  
+        13. You can perform expf (exponential) operation using instruction `scalar_expf`.
+            Correct way to calculate exponential:
+            ```
+            float exp_val = scalar_expf(temp)
+            ```
+            Incorrect:
+            ```
+            exp_val = 1.0f + temp + 0.5f * temp * temp + (1.0f/6.0f) * temp * temp * temp
+            ```
+            Do NOT create a scalar expf auxiliary function yourself.
+        14. You can perform program_id(0) operation using `get_block_idx()` function.
+        15. You can perform num_programs(0) operation using `get_block_num()` function.
+        16. Forbidden Tiling strategies for CCE: 
+            a) Do NOT use CUDA thread/block indexing methods like threadIdx.x, blockIdx.x, blockDim.x, gridDim.x or attempt to calculate thread ID.
+            b) Do NOT use Triton functions like program_id(0), num_programs(0), tl.arrange, tl.load, tl.store, etc.
+        17. Arguments that are pointers require attribute `__gm__` to the left of the type specification.
+        18. The auxiliary kernel functions in CCE must always be attributed with '__attribute__((always_inline)) inline [aicore]'.
+        19. All auxiliary functions MUST be defined before the main kernel function, otherwise, you'll get error `use of undeclared identifier`.
+        20. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
+        21. There can only be two data types in function signatures: 
+        - float*: for float scalar variables and for arrays
+        - uint64_t: for integer scalar variables.   
+        22. You can retrieve some examples for cce kernels using `example_retriever` tool. This tool uses semantic search to return the most relevant information to your query.
+        If you don't get what you are looking for, either improve your query or leave it as the information you are looking for may not exist.
+        23. When using an instruction, ALWAYS look for its guide using `instruction_retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps. 
+        For example, to ask for guide about add, you must ask: Guide for instruction add.
+        If you need to get all available instructions say: Guide for instruction all 
+        Similarly, you can get the guides for all other instructions.
+        24. If the instruction you are looking for is not found, you should IMPLEMENT IT YOURSELF as an auxiliary function. 
+        25. For auxiliary functions, use template<typename T> to declare data types because inputs with different data types may be used and then you can run into errors like `no matching function for call to 'function x'`.
+        If you fail to follow any of the rules, the answer will be considered invalid.
+        For example your kernel code should look like:
+        __attribute__((always_inline)) inline [aicore] auxiliary_function(input arguments){ // [aicore] should always be included 
+            // kernel body
+        }
+        extern "C" __global__ [aicore] main_kernel_name(input arguments){ // [aicore] should always be included 
+            // kernel body
+            .
+            .
+            .
+            auxiliary_function()
+            .
+            .
+            .
+        }
+        26. If the kernel needs a variable-sized per-block array (size depends on runtime block_size, n_cols, etc.), allocate that array in Unified Buffer (UB), and follow rule 27 and rule 28. Otherwise, stream from Global Memory (GM) (UB optional for tiling/perf only) and ignore rule 27 and 28.
+        27. For unified buffer allocation, use the get_imm() function. See the examples below:
+            Correct:
+            ```
+            __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
+            __ubuf__ float* data_in = (__ubuf__ float*)get_imm(elements_to_process * sizeof(DT)); // allocates bytes starting from address elements_to_process * sizeof(DT) in UB
+            ```
+            Incorrect:
+            ```
+            float* __ubuf__ ubuf = (float* __ubuf__)get_imm(0); // float* in front of __ubuf__ is incorrect
+            float* ubuf = (float*)ubuf_offset; // did not use __ubuf__ and get_imm()
+            float* __ubuf__ data_in = (__ubuf__ float*)get_imm(1); // allocating 1 byte is not enough, use elements_to_process * sizeof(DT) 
+            ```
+            Ensure to allocate memory for data_in and data_out, and that it is used by the DMA transfer functions. 
+        28. When transferring data from global memory into shared memory, instead treat that as a GM to unified buffer (UB) DMA transfer using copy_gm_to_ubuf(); and anytime results are written back to global, emit a UB to GM transfer using copy_ubuf_to_gm().
+            ```
+            copy_gm_to_ubuf(data_in, input_ptr + row_idx * n_cols, 0, 1, (num_elements * sizeof(float) + 31) / 32, 0, 0); 
+            copy_ubuf_to_gm(dst + block_start, src, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0); // elements_to_process may not be aligned, so we use (elements_to_process * sizeof(float) + 31) / 32
+            ```
+            Do NOT type cast the pointers inside DMA transfer functions, declare them properly beforehand.
+            **Important**: Always ensure that the data copy functions use __ubuf__ arrays allocated (data_in, data_out, etc.) and NOT local float arrays.
+        29. Do not hardcode block size, row size, or colomn size, instead derive it from the given given inputs. You will always be given enough information to derive the size of the blocks.
+            ```
+            extern "C" __global__ [aicore] void kernel_name(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) //kernel gives you n_rows and n_cols
+            ```
+        30. The generated kernel has to have the exact same number of arguments as the original triton kernel, and the order has to be maintained as well. For example:
+            triton kernel:
+            ```
+            def kernel_name(output_ptr, input_ptr, var1, var2) //exact same as the given scalar code
+            ```
+            scalar cce:
+            ```
+            extern "C" __global__ [aicore] void add_kernel(__gm__ float* ouput_ptr, __gm__ float* input_ptr, uint64_t var1, uint64_t var2) {} //var1 and var2 are just for demonstration, replace them with the name/type of the given kernel
+            ```
+        31. Always compute the number of elements to process for each block, it should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors. Ensure both variables are of uint64_t type. 
+
+
+    Here are the additional rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.
     2. Always use the right arguments for the tools. Never use variable names as the action arguments, use the value instead.
-    3. Call a tool only when needed: do not call the search agent if you do not need information, try to solve the task yourself.
+    3. Call a tool only when needed: do not call the searcfh agent if you do not need information, try to solve the task yourself.
     If no tool call is needed, use final_answer tool to return your answer.
     4. Never re-do a tool call that you previously did with the exact same parameters.
 
@@ -204,6 +299,8 @@ planning:
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
         Beware that you have {remaining_steps} steps remaining.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
+        Do not look for instructions again if you have implemented them before in the code. 
+        Do not look for instructions again if they were not found. Implement them yourself. 
         After writing the final step of the plan, write the '<end_plan>' tag and stop there.
 
         You can leverage these tools:
@@ -235,28 +332,14 @@ managed_agent:
         Task:
         {{task}}
         ---
-        Rules to follow:
-        1. Preserve the logic of the code.
-        2. DO NOT change function signatures.
-        3. DO NOT include any header files.
-        4. Assume input arrays have float32 data type.
-        5. The target device architecture is DaVinci V300.
-        6. Don't worry about speed of the program.
-        7. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
-        8. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
-        9. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
-        10. Define float scalar variables as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
-        11. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
-        12. You sould use the optimizer agent to optimize the performance of your translated code.  
-        13. You can perform expf operation using instruction `scalar_expf`.
-        14. You can perform program_id(0) operation using `get_block_idx()` function.
-        15. You can perform num_programs(0) operation using `get_block_num()` function.
-        16. Arguments that are pointers require attribute `__gm__` to the left of the type specification.
-        If you fail to follow any of the rules, the answer will be considered invalid.
-        For example your kernel code should look like:
-        extern "C" __global__ [aicore] kernel_name(input arguments){
-            // kernel body
-        }
+
+        You should pay attention to every detail in the example kernels you retrieve using `example_retriever` tool including but not limited to:
+        1- How variables are declared in the function signature
+        2- The function attributes
+        3- How local variables are declared 
+        4- How variable length arrays are defined
+        5- How instructions in Triton are mapped to their corresponding cce instructions.  
+        
     report: |-
         Here is the final answer from your managed agent '{{name}}':
         {{final_answer}}

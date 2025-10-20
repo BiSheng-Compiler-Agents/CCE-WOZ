@@ -6,4 +6,8 @@ scp
 vllm
 langchain
 langchain-community
+langchain-huggingface 
 rank_bm25 
+pypdf
+sentence-transformers
+faiss-cpu

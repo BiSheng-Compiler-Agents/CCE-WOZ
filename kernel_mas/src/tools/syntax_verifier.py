@@ -11,6 +11,7 @@ import logging
 import textwrap
 import shutil
 from kernel_mas.src.utils import get_logger
+from kernel_mas import KERNEL_PATH
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -26,7 +27,7 @@ class CCECTool(Tool):
         }
     }
     output_type = "string"
-    def __init__(self, compiler_options: Dict, **kwargs):
+    def __init__(self, compiler_options: Dict, suppress_notes: bool = False, **kwargs):
         super().__init__(**kwargs)
         logger.info("Initializing CCEC syntax verifier tool...")
 
@@ -35,6 +36,7 @@ class CCECTool(Tool):
             raise Exception(f"Cannot find ccec! Please build it and add it to the PATH.")
         
         self.compiler_options = compiler_options
+        self.suppress_notes = suppress_notes
         logger.info("Initializing CCEC syntax verifier tool successfully completed.")
 
     def forward(self, code: str) -> str:
@@ -48,7 +50,9 @@ class CCECTool(Tool):
             file.write(code)
 
         # Compile the file
-        compile_result = CCECTool.compile(cce_file, **(self.compiler_options or {}))
+        compile_result = CCECTool.compile(cce_file=cce_file,
+                                        suppress_notes=self.suppress_notes,
+                                        **(self.compiler_options or {}))
 
         # Clean up
         shutil.rmtree(temp_path)
@@ -65,7 +69,7 @@ class CCECTool(Tool):
         return compile_result['compiler_stderr']
                 
     @staticmethod
-    def compile(cce_file: str, **kwargs) -> Dict:
+    def compile(cce_file: str, suppress_notes: bool = False, **kwargs) -> Dict:
         logger.info(f'Compiling file: {cce_file}...')
 
         cce_code = ""
@@ -90,7 +94,8 @@ class CCECTool(Tool):
                 command.extend(['-I', inc])
         if custom_includes is not None:
             for cinc in custom_includes:
-                with open(cinc, 'r') as f:
+                cinc_path = os.path.join(KERNEL_PATH, cinc)
+                with open(cinc_path, 'r') as f:
                     custom_code = f.read()
                 cce_code += custom_code + "\n"
         cce_code += main_cce_code
@@ -102,7 +107,7 @@ class CCECTool(Tool):
         command.extend(['-o', output_file])
 
         # --------- Invoke the compiler with the command prepared above ---------
-        logger.info(f"Compiling with command: {command}")
+        logger.info(f"Compiling with command: {' '.join(command)}")
         try:
             process = subprocess.run(command, capture_output=True, text=True, timeout=240)
             status = process.returncode == 0
@@ -112,6 +117,22 @@ class CCECTool(Tool):
             status = False
             compiler_stdout = ""
             compiler_stderr = "Compiler invocation timed out after 240 seconds"
+
+        if suppress_notes:
+            lines = compiler_stderr.splitlines()
+            result = []
+            skip = False
+            for line in lines:
+                if 'note:' in line:
+                    skip = True
+                    continue 
+                if skip:
+                    if 'error:' in line or 'warning:' in line:
+                        skip = False  
+                        result.append(line)
+                else:
+                    result.append(line)
+            compiler_stderr = '\n'.join(result)
 
         # --------- Prepare the compilation result ---------
         compile_result = {

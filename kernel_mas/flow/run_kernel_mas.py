@@ -13,6 +13,7 @@ from argparse import ArgumentParser
 import json
 from kernel_mas import DATASET_PATH, CONFIG_PATH
 import logging
+from jinja2 import Template
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -29,12 +30,22 @@ def main(args):
     config_file = f'{args.config}.json' if ext == '' else args.config 
     with open(os.path.join(CONFIG_PATH, config_file), 'r') as f:
         config = json.load(f)
+    globals = config.pop("globals", None)
+    if globals:
+        safe_globals = {
+            k: json.dumps(v) if not isinstance(v, str) else v
+            for k, v in globals.items()
+            }
+        config = json.dumps(config).replace('"{{', "{{").replace('}}"', "}}")
+        tpl = Template(config)
+        rendered = tpl.render(**safe_globals)
+        config = json.loads(rendered)
 
     # Check config file
     check_config(config)
     
     # Register telemetry
-    register_telemetry()
+    register_telemetry(config)
 
     # Register MAS
     agent, user_prompt = register_agent(config, args)

@@ -1,5 +1,6 @@
+import sys
 import os
-import yaml
+sys.path.insert(0, '.')
 
 from typing import (
     Any,
@@ -12,19 +13,22 @@ from typing import (
 from enum import IntEnum
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from kernel_mas import OUTPUT_PATH
+import kernel_mas
+from kernel_mas.src.utils import get_logger
+from kernel_mas.src.tools import CCECTool
 
 from rich.panel import Panel
 from rich.text import Text
-from rich.console import (
-    Console,
-    Group,
-)
 from rich.rule import Rule
 from rich.syntax import Syntax
 from rich.live import Live
 from rich.markdown import Markdown
 import time
 import textwrap
+import re
+from pathlib import Path
+import shutil
 
 YELLOW_HEX = "#d4b702"
 
@@ -34,7 +38,7 @@ from smolagents import (
     MessageRole,
     PlanningStep,
     TokenUsage,
-    Timing
+    Timing,
 )
 
 from smolagents.tools import (
@@ -67,11 +71,12 @@ from smolagents.memory import (
     ToolCall,
 )
 
-class LogLevel(IntEnum):
-    ERROR = 0  # Only errors
-    INFO = 1  # Normal output (default)
-    DEBUG = 2  # Detailed output
+from smolagents.monitoring import (
+    AgentLogger,
+    LogLevel
+)
 
+logger = get_logger(__name__, enable_console=True)
 
 class TranslateAgent(MultiStepAgent):
     '''
@@ -81,21 +86,30 @@ class TranslateAgent(MultiStepAgent):
         self,
         tools: List[Tool],
         model: Callable[[List[Dict[str, str]]], ChatMessage],
+        experiment: str, 
+        kernel_path: str,
         prompt_templates: Optional[str] = None,
         planning_interval: Optional[int] = None,
+        verbosity_level: LogLevel = LogLevel.INFO,
         **kwargs,
     ):
         self.prompt_templates = prompt_templates
-        self.max_tool_threads = kwargs.get("max_tool_threads", 1)
-        kwargs.pop("max_tool_threads")
-        self.temperature = kwargs.pop("temperature", 0.2)
+        self.max_tool_threads = kwargs.pop("max_tool_threads", 1)
         self.summary_mode = kwargs.pop("summary_mode", False)
-        self.guide_json = kwargs.pop("guide_json", False)
+        self.guided_json = kwargs.pop("guided_json", False)
+        self.partition = kwargs.pop("partition", False)
+        self.cce_flags = kwargs.pop("cce_flags", None)
+        self.experiment = experiment
+        self.kernel_path = kernel_path
+        logger = AgentLogger(level=verbosity_level)
+        self.logger = logger
+
         super().__init__(
             tools=tools,
             model=model,
             planning_interval=planning_interval,
-            prompt_templates=prompt_templates,            
+            prompt_templates=prompt_templates,
+            logger=logger,            
             **kwargs,
         )
         self.context = {}
@@ -139,7 +153,7 @@ class TranslateAgent(MultiStepAgent):
         """
         parallel_calls: dict[str, ToolCall] = {}
         assert chat_message.tool_calls is not None
-        for chat_tool_call in chat_message.tool_calls[:1]:
+        for chat_tool_call in chat_message.tool_calls:
             tool_call = ToolCall(
                 name=chat_tool_call.function.name, arguments=chat_tool_call.function.arguments, id=chat_tool_call.id
             )
@@ -154,6 +168,7 @@ class TranslateAgent(MultiStepAgent):
                 isinstance(tool_arguments, dict) and \
                 len(tool_arguments.keys()) != 1:
                 tool_arguments = {"answer": tool_arguments["choices"][0]['message']['content']}
+                
             self.logger.log(
                 Panel(Text(f"Calling tool: '{tool_name}' with arguments: {tool_arguments}")),
                 level=LogLevel.INFO,
@@ -220,7 +235,7 @@ class TranslateAgent(MultiStepAgent):
                 output_stream = self.model.generate_stream(
                     input_messages,
                     # stop_sequences=["Observation:"],
-                    guided_json=self.guide_json,
+                    guided_json=self.guided_json,
                     stop_sequences=["Observation:", "Calling tools:"],
                     tools_to_call_from=self.tools_and_managed_agents,
                 )
@@ -238,10 +253,9 @@ class TranslateAgent(MultiStepAgent):
                 chat_message: ChatMessage = self.model(
                     input_messages,
                     # stop_sequences=["Observation:"],
-                    guided_json=self.guide_json,
+                    guided_json=self.guided_json,
                     stop_sequences=["Observation:", "Calling tools:"],
                     tools_to_call_from=self.tools_and_managed_agents,
-                    temperature=self.temperature,
                 )
                 if chat_message.content is None and chat_message.raw is not None:
                     log_content = str(chat_message.raw)

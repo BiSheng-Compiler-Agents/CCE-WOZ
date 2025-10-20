@@ -1,0 +1,41 @@
+__attribute__((always_inline)) inline [aicore] void frexpf(float x, float* mantissa, int* exponent) {
+    if (x == 0.0f) {
+        *mantissa = 0.0f;
+        *exponent = 0;
+        return;
+    }
+
+    int exp = 0;
+    float m = x;
+
+    // Normalize m to [1, 2)
+    while (m >= 2.0f) {
+        m *= 0.5f;
+        exp += 1;
+    }
+    while (m < 1.0f) {
+        m *= 2.0f;
+        exp -= 1;
+    }
+
+    *mantissa = m;
+    *exponent = exp;
+}
+
+__attribute__((always_inline)) inline [aicore] float scalar_logf(float x) {
+    float y, m;
+    int expt;
+
+    if (x <= 0.0f) {
+        return -1e38f; // invalid input
+    }
+
+    frexpf(x, &m, &expt);
+    float f = m - 1.0f;
+    float f2 = f * f;
+    float f3 = f2 * f;
+    float log_m = f - 0.5f * f2 + 0.3333333f * f3;  // cubic polynomial
+
+    y = log_m + expt * 0.693147180559945f; // ln(2)
+    return y;
+}

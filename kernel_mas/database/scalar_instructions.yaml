@@ -9,7 +9,7 @@ max: |-
     - Xm:
       - Xm is the second source operand.
 
-exp: |-
+scalar_expf: |-
   Instruction Syntax:
     - Xd = scalar_expf(Xn)
   Function Description:
@@ -17,26 +17,23 @@ exp: |-
   Parameter Description:
     - Xn:
       - Xn is the first source operand.
+  Working Example*(s):
+    - output = scalar_expf(input); 
+  Implementation:
+    __attribute__((always_inline)) inline [aicore] float scalar_expf(float x) {
+      if (x > 88.0f)  return 3.402823e38f; // ~FLT_MAX
+      if (x < -88.0f) return 0.0f;
+      float base = 1.0f + x / 1024.0f;
+      float r = base;
+      #pragma unroll
+      for (int i = 0; i < 10; ++i) {
+          r *= r;
+      }
+      return r;
+  }
 
-expf: |-
-  Instruction Syntax:
-    - Xd = scalar_expf(Xn)
-  Function Description:
-    - This instruction calculates the exponential of float variable Xn and stores it in Xd.
-  Parameter Description:
-    - Xn:
-      - Xn is the first source operand.
 
-log: |-
-  Instruction Syntax:
-    - Xd = scalar_logf(Xn)
-  Function Description:
-    - This instruction calculates the logarithm of float variable Xn and stores it in Xd.
-  Parameter Description:
-    - Xn:
-      - Xn is the first source operand.
-
-logf: |-
+scalar_logf: |-
   Instruction Syntax:
     - Xd = scalar_logf(Xn)
   Function Description:
@@ -44,6 +41,50 @@ logf: |-
   Parameter Description:
     - Xn:
       - Xn is the first source operand.
+  Working Example*(s):
+    - output = scalar_logf(input); 
+  Implementation:
+    __attribute__((always_inline)) inline [aicore] void frexpf(float x, float* mantissa, int* exponent) {
+      if (x == 0.0f) {
+          *mantissa = 0.0f;
+          *exponent = 0;
+          return;
+      }
+
+      int exp = 0;
+      float m = x;
+
+      // Normalize m to [1, 2)
+      while (m >= 2.0f) {
+          m *= 0.5f;
+          exp += 1;
+      }
+      while (m < 1.0f) {
+          m *= 2.0f;
+          exp -= 1;
+      }
+
+      *mantissa = m;
+      *exponent = exp;
+  }
+
+  __attribute__((always_inline)) inline [aicore] float scalar_logf(float x) {
+      float y, m;
+      int expt;
+
+      if (x <= 0.0f) {
+          return -1e38f; // invalid input
+      }
+
+      frexpf(x, &m, &expt);
+      float f = m - 1.0f;
+      float f2 = f * f;
+      float f3 = f2 * f;
+      float log_m = f - 0.5f * f2 + 0.3333333f * f3;  // cubic polynomial
+
+      y = log_m + expt * 0.693147180559945f; // ln(2)
+      return y;
+  }
 
 exp2f: |-
   Instruction Syntax:
@@ -62,3 +103,53 @@ exp2: |-
   Parameter Description:
     - Xn:
       - Xn is the first source operand.
+
+copy_gm_to_ubuf: |-
+  Instruction Syntax:
+    - copy_gm_to_ubuf(__ubuf__ ATYPE *dst_addr, __gm__ ATYPE *scr_addr, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride)
+  Function Description:
+    - Transfers data from global memory (GM) to unified buffer (UB)
+    - This is the explicit form of the copy routine, with full control over stream ID, burst length, and stride between successive efforts.
+  Parameter Description:
+    - dst_addr (input type: __ubuf__ ATYPE *): 
+      - Is the destination address.
+    - scr_addr (input type: __gm__ ATYPE *):
+      - Is the source address in global memory.
+    - sid (input type: uint8_t):
+      - Is the stream ID, range from 0 to 7, set to 0 for simple copies
+    - nBurst (input type: uint16_t):
+      - Is the number of rows/segments to copy (1 for linear copies).
+    - lenBurst (input type: uint16_t):
+      - Is the length of each burst in 32-byte units, so for bytes total use (size + 31) /32 to be safe if size isn't a multiple of 32. 
+    - srcStride (input type: uint16_t):
+      - Is the stride between successive bursts in the source. For contiguous linear copies, use 0.
+    - dstStride (input type: uint16_t):
+      - Is the stride between successive bursts in the destination. For contiguous linear copies, use 0.
+  Working Example*(s):
+    - copy_gm_to_ubuf(dst, src + block_start, 0, 1, (num_elements * sizeof(float) + 31) / 32, 0, 0); // num_elements may not be aligned, so we use (num_elements * sizeof(float) + 31) / 32
+    - copy_gm_to_ubuf(dst, src, 0, 1, HEAD_SIZE_ALIGNED/32, 0, 0); // HEAD_SIZE_ALIGNED is aligned to 32 bytes, so don't need to add 31
+
+copy_ubuf_to_gm: |-
+ Instruction Syntax:
+    - copy_ubuf_to_gm(__gm__ ATYPE *dst_addr, __ubuf__ ATYPE *scr_addr, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride) 
+  Function Description:
+    - Transfers data from unified buffer (UB) to global memory (GM)
+    - This is the explicit form of the copy routine, with full control over stream ID, burst length, and stride between successive efforts.
+  Parameter Description:
+    - dst_addr (input type: __gm__ ATYPE *): 
+      - Is the destination address.
+    - scr_addr (input type: __ubuf__ ATYPE *):
+      - Is the source address in global memory, has to be __ubuf__ void* type
+    - sid (input type: uint8_t):
+      - Is the stream ID, range from 0 to 7, set to 0 for simple copies
+    - nBurst (input type: uint16_t):
+      - Is the number of rows/segments to copy (1 for linear copies).
+    - lenBurst (input type: uint16_t):
+      - Is the length of each burst in 32-byte units, so for bytes total use (size + 31) /32 to be safe if size isn't a multiple of 32. 
+    - srcStride (input type: uint16_t):
+      - Is the stride between successive bursts in the source. For contiguous linear copies, use 0.
+    - dstStride (input type: uint16_t):
+      - Is the stride between successive bursts in the destination. For contiguous linear copies, use 0.
+  Working Example(s):
+    - copy_ubuf_to_gm(dst + block_start, src, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0); // elements_to_process may not be aligned, so we use (elements_to_process * sizeof(float) + 31) / 32
+    - copy_ubuf_to_gm(dst, src, 0, 1, HEAD_SIZE_ALIGNED/32, 0, 0); // HEAD_SIZE_ALIGNED is aligned to 32 bytes, so don't need to add 31

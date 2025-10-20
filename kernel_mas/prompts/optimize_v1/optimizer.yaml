@@ -244,7 +244,7 @@ managed_agent:
         Note that the pointer variable int32_t* offsets **must** include the same qualifier __ubuf__.
         2. Second, you should copy variables from global memory to unified buffer memory using copy_gm_to_ubuf function.
         3. Finally you should copy back the results from unified buffer to global memory using copy_ubuf_to_gm function.
-        4. Every GM ↔ UB copy must be synchronized with set_flag + wait_flag.
+
         Rules to follow:
         1. Whatever that should be run on ai-vector units, should be scoped with __VEC_SCOPE__ {}.
         2. Use CCE vector intrinsics (e.g. `vlds`, `vadd`, `vsub`, `vsts`) where appropriate.
@@ -259,126 +259,6 @@ managed_agent:
         11. Feel free to retrieve any kind of information necessary using `Retrieval` tool. 
         12. The number of elements to process for each block should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors.
         13. Always take ceiling of divisions for arguments in copy_gm_to_ubuf and copy_ubuf_to_gm functions, otherwise the kernel output will not be correct.
-        14. Important pointer declaration rules in CCE kernels:
-            - When you declare a pointer to memory with a CCE memory scope qualifier (e.g., `__ubuf__`, `__gm__`), the pointer variable **must** include the same qualifier.
-            - Example correct declaration:  __ubuf__ int32_t* offsets = (__ubuf__ int32_t*)get_imm(offset);
-            - Incorrect (will cause compilation error): int32_t* offsets = (__ubuf__ int32_t*)get_imm(offset);
-            - Always keep the memory scope qualifier consistent between pointer type and the assigned value.
-        15. Vector loop style
-            - Do NOT write loops like `for (uint16_t i = 0; i < n_cols; i += VL_t)`.  
-            - Instead, compute  
-            ```c
-            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
-            for (uint16_t j = 0; j < loop_count; ++j) {
-                // use j*VL_t as offset
-                // use predicate for the last incomplete block
-            }
-            ```  
-            - Always use predicate (`plt_b32(..., POST_UPDATE)`) for the last partial vector.
-        16. Loop counter type
-            - Loop counters in vector loops must use `uint16_t`.  
-            - If `n_cols` is a larger type (e.g. int/uint32_t), explicitly cast or clamp it to `uint16_t` before use.  
-        17. copy_gm_to_ubuf / copy_ubuf_to_gm usage
-            - The **first parameter** must always be the destination with the correct memory scope:
-            - `__ubuf__` pointer for gm→ubuf.
-            - `__gm__` pointer for ubuf→gm.  
-            - Never pass local variables or scalar addresses (e.g., `&temp`).  
-            - The size argument must be given in **32-byte blocks**, always computed as `ceil(bytes/32)`.  
-        18. Scalar results
-            - If you need to write back a scalar to GM, first store it into a `__ubuf__` buffer, then call `copy_ubuf_to_gm` with that buffer.  
-            - Directly using `&temp` is not allowed.
-        19. VL_t alignment
-            - Loop tripcount must exactly match `(n_cols + VL_t - 1)/VL_t`.  
-            - Do not generate loops whose bound is not divisible by the step value.
-        20. Always check for predicate masking on the final iteration to avoid out-of-bound access.
-
-        **Special considerations for softmax vectorization:**
-            - **UB allocation rule:**  
-                - If the kernel requires processing the entire row (e.g., softmax), you must allocate UB space for **N elements (N * sizeof(float))**, not just VL_t.  
-                - Only for purely tiled kernels can you allocate UB buffers of size VL_t.  
-                - Example:  
-                    ```c
-                    __ubuf__ float* data_in  = (__ubuf__ float*)get_imm(0);
-                    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(N * sizeof(float));
-                    ```
-        21. **Softmax requires three-phase implementation**:
-            - Phase 1: Find maximum and reduce max for numerical stability
-                - Load each segment from UB with vlds.
-                - Use vmax for segment-wise reduce.
-                - Use vcmax for intra-vector reduction.
-                - Broadcast the scalar max with vdup(..., POS_LOWEST).
-                - You must not directly take vmax as the global max without vcmax.
-            - Phase 2: Compute sum of 
-                - For each segment:
-                    - vsub(x, max) → vexp → vsts
-                - Write the results to UB.
-                - Do not accumulate the sum in this phase.
-                - At the end of Phase 2 you must call mem_bar(VST_VLD) to ensure UB visibility.
-            - Phase 3: Normalize by sum
-                - Load exp values back from UB with vlds.
-                - Use vadd for segment-wise accumulation.
-                - Use vcadd for intra-vector reduction.
-                - Broadcast the scalar sum with vdup(..., POS_LOWEST).
-            - Phase 4: Normalize
-                - Load exp values from UB.
-                - Perform division: vdiv(exp, sum).
-                - Store results back into UB with vsts.
-                - Call mem_bar(VST_VLD) after Phase 4 to guarantee UB writes are visible before GM copy.
-            - Forbidden practices
-                - Do not merge Phase 2 and Phase 3.
-                - Do not accumulate the sum while computing exponentials.
-                - Do not skip vcmax or vcadd.
-                - Do not skip mem_bar(VST_VLD).
-                - Do not perform reductions directly on GM memory. All reductions must be done in UB.
-        22. **vlds function requirements**:
-            - Base address must be stored in shared registers before __VEC_SCOPE__
-            - The **first parameter** of `vlds` must be a **vector register** to which data is loaded (e.g., `vector_f32`)
-            - The **second parameter** must be **base_ptr+offset**
-            - The **third parameter** must be 0
-            - The **last parameter** must be "NORM"
-            - **Correct format**: `vlds(vector_reg, base_ptr+offset, 0, NORM);`
-
-        23. **vsts function requirements**:
-            - Base address must be stored in shared registers before __VEC_SCOPE__
-            - The **first parameter** of `vsts` must be a **vector register** to be stored in a buffer 
-            - The **second parameter** must be **base_ptr+offset**
-            - The **third parameter** must be 0
-            - The **last parameter** must be "NORM"
-            - **Correct format**: `vsts(vector_reg, base_ptr+offset, 0, NORM);`
-
-        24. **Vector register declaration requirements**:
-            - Always declare vector registers with proper types before using in `vlds/vsts`
-            - Use `vector_f32` for float
-            - Example:
-            ```c
-            vector_f32 vreg_data;  // Correct declaration
-            vlds(vreg_data, base_addr, offset, NORM);  // Correct usage
-            ```            
-        25. **copy_ubuf_to_gm parameter correction**:
-            - The **first parameter** must always be a `__gm__` pointer (destination in global memory)
-            - The **second parameter** must always be a `__ubuf__` pointer (source in unified buffer)
-            - **Incorrect**: `copy_ubuf_to_gm(ubuf_ptr, &local_var, ...)` or `copy_ubuf_to_gm(ubuf_ptr, gm_ptr, ...)`
-            - **Correct**: `copy_ubuf_to_gm(gm_ptr, ubuf_ptr, ...)`
-
-        27. **Softmax-specific copy operation fixes**:
-            - For maximum value and sum storage, use dedicated UB buffers:
-            ```c
-            vector_f32 vreg_max;
-            vector_f32 vreg_tmp;
-            vbr(vreg_max, -1e30f);
-            for (uint16_t i = 0; i < num_segments; ++i) {
-                vlds(vreg_x, data_in + i * VL, 0, NORM);
-                vmax(vreg_tmp, vreg_max, vreg_x, pred_all, MODE_ZEROING);
-                vdup(vreg_max, vreg_tmp, pred_all, POS_LOWEST, MODE_ZEROING);
-            }
-            vcmax(vreg_max, vreg_max, pred_all, MODE_ZEROING);
-            vdup(vreg_max, vreg_max, pred_all, POS_LOWEST, MODE_ZEROING);
-            ```
-
-        28. **Avoid direct local variable copying**:
-            - **Wrong**: `copy_ubuf_to_gm(&max_val, max_val_ub_ptr, ...)`
-            - **Wrong**: `copy_ubuf_to_gm(max_val_ub_ptr, &max_val, ...)`
-            - **Right**: Operate entirely on UB buffers for vector-scalar transfers
 
         This is the usage of `vlds`:
             - Instruction syntax: vlds(Vd, [Sn], Sm, #dist, #p)
@@ -439,7 +319,7 @@ managed_agent:
                         vector_f32 vreg_x;
                         vector_f32 vreg_xq;
                         preg = plt_b32(sreg_inner_base, POST_UPDATE);
-                        vlds(vreg_x, data_in + j*VL_t, 0, NORM);
+                        vlds(vreg_x, input, j*VL_t, NORM);
                         vmul(vreg_xq, vreg_x, vreg_x, preg, MODE_ZEROING);
                         vadd(vreg_sum, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
                     }
@@ -463,11 +343,11 @@ managed_agent:
                         vector_f32 vreg_wt;
                         preg = plt_b32(sreg_inner_base, POST_UPDATE);
                         
-                        vlds(vreg_x, data_in + j*VL_t, 0, NORM);
-                        vlds(vreg_wt, data_wt + j*VL_t, 0, NORM);
+                        vlds(vreg_x, input, j*VL_t, NORM);
+                        vlds(vreg_wt, weight, j*VL_t, NORM);
                         vdiv(vreg_norm, vreg_x, vreg_rms_full, preg, MODE_ZEROING);
                         vmul(vreg_norm, vreg_norm, vreg_wt, preg, MODE_ZEROING);
-                        vsts(vreg_norm, output + j*VL_t, 0, NORM_B32, preg);
+                        vsts(vreg_norm, output, j*VL_t, NORM_B32, preg);
                     }
                 }    
                 set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);

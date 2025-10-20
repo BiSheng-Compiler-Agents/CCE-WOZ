@@ -19,8 +19,6 @@ import yaml
 import time
 
 logger = get_logger(__name__)
-TOOL_CALL_LIMIT = 5
-COOLDOWN_LIMIT = 60 # 1 minute
 
 class ExampleRetrieverTool(Tool):
     name = "example_retriever"
@@ -35,7 +33,10 @@ class ExampleRetrieverTool(Tool):
 
     def __init__(self, doc_paths: List[str], split: bool=False,
                 topk: int = 10, retriever: str = "bm25",
-                language: str = None, **kwargs):
+                language: str = None,
+                tool_call_limit = 15,
+                cooldown_limit = 40,
+                **kwargs):
         super().__init__(**kwargs)
 
         if not isinstance(doc_paths, list):
@@ -125,11 +126,14 @@ class ExampleRetrieverTool(Tool):
             self.retriever = EnsembleRetriever(
                 retrievers=[bm25_retriever, faiss_retriever], weights=[0.2, 0.8]
             )
+
         else:
             raise NotImplementedError
         
         self.topk = topk
         self.tool_calls = 0
+        self.tool_call_limit = tool_call_limit
+        self.cooldown_limit = cooldown_limit
         self.cooldown_start = None
         
     def _split_pages(self, docs: List[Document], language: str = None, **kwargs):
@@ -167,10 +171,10 @@ class ExampleRetrieverTool(Tool):
         time_now = time.time()
         if self.cooldown_start:
             time_diff = time_now - self.cooldown_start 
-            if time_diff >= COOLDOWN_LIMIT:
+            if time_diff >= self.cooldown_limit:
                 self.tool_calls = 0
                 self.cooldown_start = None
-        if self.tool_calls > TOOL_CALL_LIMIT:
+        if self.tool_calls > self.tool_call_limit:
             if self.cooldown_start is None:
                 self.cooldown_start = time.time()
             return "TOOL_LIMIT_REACHED"
@@ -205,7 +209,10 @@ class InstructionRetrieverTool(Tool):
     }
     output_type = "string"
 
-    def __init__(self, doc_path: str, **kwargs):
+    def __init__(self, doc_path: str,
+                cooldown_limit = 60, 
+                tool_call_limit = 5,
+                **kwargs):
         super().__init__(**kwargs)
         _, ext = os.path.splitext(doc_path)
         if ext != '.yaml':
@@ -221,6 +228,8 @@ class InstructionRetrieverTool(Tool):
         # Initialize the retriever with our processed documents
         self.retriever = docs
         self.tool_calls = 0
+        self.tool_call_limit = tool_call_limit
+        self.cooldown_limit = cooldown_limit
         self.cooldown_start = None
 
     def forward(self, query: str) -> str:
@@ -229,10 +238,10 @@ class InstructionRetrieverTool(Tool):
         time_now = time.time()
         if self.cooldown_start:
             time_diff = time_now - self.cooldown_start 
-            if time_diff >= COOLDOWN_LIMIT:
+            if time_diff >= self.cooldown_limit:
                 self.tool_calls = 0
                 self.cooldown_start = None
-        if self.tool_calls > TOOL_CALL_LIMIT:
+        if self.tool_calls > self.tool_call_limit:
             if self.cooldown_start is None:
                 self.cooldown_start = time.time()
             return "TOOL_LIMIT_REACHED"
