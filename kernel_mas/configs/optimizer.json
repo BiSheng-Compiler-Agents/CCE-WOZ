@@ -1,28 +1,53 @@
 {
     "globals": {
         "cce_flags": {
-            "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
-            "--cce-aicore-arch=dav-m300",
-            "-mllvm", "-cce-aicore-function-stack-size=16000",
-            "-mllvm", "-cce-aicore-fp-ceiling=2",
-            "-mllvm", "-cce-aicore-record-overflow=false",
-            "--cce-auto-sync",
-            "-mllvm", "-api-deps-filter"],
-            "includes": ["/usr/include/c++/12",
-            "/usr/include/x86_64-linux-gnu/c++/12"],
-            "custom_includes": ["scalar_cce_kernels/expf.cce",
-            "scalar_cce_kernels/exp2f.cce",
-            "scalar_cce_kernels/logf.cce"]
+            "compiler_flags": [
+                "-c",
+                "--cce-aicore-only",
+                "-O2",
+                "-std=c++17",
+                "--cce-aicore-arch=dav-m300",
+                "-mllvm",
+                "-cce-aicore-function-stack-size=16000",
+                "-mllvm",
+                "-cce-aicore-fp-ceiling=2",
+                "-mllvm",
+                "-cce-aicore-record-overflow=false",
+                "--cce-auto-sync",
+                "-mllvm",
+                "-api-deps-filter"
+            ],
+            "includes": [
+                "/usr/include/c++/12",
+                "/usr/include/x86_64-linux-gnu/c++/12"
+            ],
+            "custom_includes": [
+                "scalar_cce_kernels/expf.cce",
+                "scalar_cce_kernels/exp2f.cce",
+                "scalar_cce_kernels/logf.cce"
+            ]
         },
         "gpp_flags": {
-            "compiler_flags": ["-O2"],
-            "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
-            "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
-            "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
-            "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+            "compiler_flags": [
+                "-O2"
+            ],
+            "includes": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"
+            ],
+            "lib_paths": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"
+            ],
+            "libs": [
+                "-lerror_manager",
+                "-lascend_trace",
+                "-lruntime",
+                "-lascendcl",
+                "-lacl_op_compiler"
+            ]
         },
         "model1": {
             "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
@@ -69,15 +94,15 @@
             {
                 "name": "CCEC Tool",
                 "class": "CCEC",
-                "params": { 
+                "params": {
                     "compiler_options": "{{ cce_flags }}",
                     "suppress_notes": "{{ suppress_notes }}"
                 }
             },
-            {                            
+            {
                 "name": "Example Retriever Tool",
                 "class": "ExampleRetriever",
-                "params": { 
+                "params": {
                     "doc_paths": [
                         "optimizer_cce_kernels.jsonl"
                     ],
@@ -90,14 +115,14 @@
                     "topk": 1
                 }
             },
-            {                            
+            {
                 "name": "Instruction Retriever Tool",
                 "class": "InstructionRetriever",
-                "params": { 
+                "params": {
                     "tool_call_limit": "{{ tool_call_limit }}",
                     "doc_path": "vector_instructions.yaml"
                 }
-            }              
+            }
         ],
         "step_callbacks": [
             {
@@ -148,36 +173,44 @@
                                 "gpp_flags": "{{ gpp_flags }}"
                             }
                         },
-                        {                            
+                        {
                             "name": "Example Retriever Tool",
                             "class": "ExampleRetriever",
-                            "params": { 
+                            "params": {
                                 "doc_paths": [
                                     "optimizer_cce_kernels.jsonl"
                                 ],
                                 "split": false,
                                 "language": "cpp",
                                 "retriever": "ensemble",
-                                "tool_call_limit":"{{ tool_call_limit }}",
+                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "chunk_size": 1000,
                                 "chunk_overlap": 20,
                                 "topk": 1
                             }
                         },
-                        {                            
+                        {
                             "name": "Host Retriever Tool",
                             "class": "HostRetriever",
-                            "params": { 
+                            "params": {
                                 "doc_paths": [
                                     "debugger_host_codes.jsonl"
                                 ],
-                                "tool_call_limit":"{{ tool_call_limit }}",
+                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "split": false,
                                 "language": "cpp",
                                 "retriever": "ensemble",
                                 "chunk_size": 1000,
                                 "chunk_overlap": 20,
                                 "topk": 1
+                            }
+                        },
+                        {
+                            "name": "Instruction Retriever Tool",
+                            "class": "InstructionRetriever",
+                            "params": {
+                                "tool_call_limit": "{{ tool_call_limit }}",
+                                "doc_path": "vector_instructions.yaml"
                             }
                         }
                     ],
@@ -195,7 +228,7 @@
                             }
                         }
                     ],
-                    "has_custom_agent": true,  
+                    "has_custom_agent": true,
                     "summary_mode": false,
                     "planning_interval": "{{ planning_interval }}",
                     "max_tool_threads": 1,
@@ -221,11 +254,11 @@
                 }
             }
         ],
-        "has_custom_agent": true,  
+        "has_custom_agent": true,
         "summary_mode": false,
         "planning_interval": "{{ planning_interval }}",
         "max_tool_threads": 1,
-        "guided_json": "{{ guided_json }}", 
+        "guided_json": "{{ guided_json }}",
         "cce_flags": "{{ cce_flags }}",
         "max_steps": 100,
         "prompt": "optimize_v2_partition/optimizer",
@@ -233,4 +266,3 @@
         "description": "This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them."
     }
 }
-                    

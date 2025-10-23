@@ -1,0 +1,61 @@
+extern "C" __global__ [aicore] void softmax_kernel(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) {
+    // Get block index and total number of blocks
+    uint64_t row_start = get_block_idx();
+    uint64_t row_step = get_block_num();
+    
+    // Process rows with stride
+    for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        // Calculate row start pointers
+        uint64_t row_start_ptr = row_idx * n_cols;
+        
+        // Allocate unified buffer for the row data
+        __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* data_out = (__ubuf__ float*)get_imm(n_cols * sizeof(float));
+        
+        // Copy input data to unified buffer
+        copy_gm_to_ubuf(data_in, input_ptr + row_start_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+        
+        // Load row data into local variables
+        float row[64];
+        for (uint64_t i = 0; i < n_cols; i++) {
+            row[i] = data_in[i];
+        }
+        
+        // Find maximum value in the row
+        float max_val = row[0];
+        for (uint64_t i = 1; i < n_cols; i++) {
+            max_val = max(max_val, row[i]);
+        }
+        
+        // Subtract maximum for numerical stability
+        float row_minus_max[64];
+        for (uint64_t i = 0; i < n_cols; i++) {
+            row_minus_max[i] = row[i] - max_val;
+        }
+        
+        // Compute exponentials
+        float numerator[64];
+        for (uint64_t i = 0; i < n_cols; i++) {
+            numerator[i] = scalar_expf(row_minus_max[i]);
+        }
+        
+        // Compute sum of numerators
+        float sum_val = 0.0f;
+        for (uint64_t i = 0; i < n_cols; i++) {
+            sum_val += numerator[i];
+        }
+        
+        // Compute softmax output
+        float softmax_output[64];
+        for (uint64_t i = 0; i < n_cols; i++) {
+            softmax_output[i] = numerator[i] / sum_val;
+        }
+        
+        // Copy result back to global memory
+        for (uint64_t i = 0; i < n_cols; i++) {
+            data_out[i] = softmax_output[i];
+        }
+        
+        copy_ubuf_to_gm(output_ptr + row_start_ptr, data_out, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    }
+}

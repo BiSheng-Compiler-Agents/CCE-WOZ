@@ -87,14 +87,7 @@ def is_compiled_correct(final_answer: str, agent_memory,
     logger.info("Final answer provided by the agent:")
     logger.info(final_answer)
 
-    if agent == "optimizer": 
-        match = re.search(r"__VEC_SCOPE__", final_answer)
-        if not match:
-            message = '''The code in your final answer is not optimized!
-            Make sure to optimize the cce code using vector instructions such as `vlds` before outputing your final answer.
-            '''
-            logger.error(message)
-            raise Exception(message)
+
 
     kernel_name = os.path.basename(kernel_path).split('.')[0]
     kernel_dir = os.path.dirname(kernel_path)
@@ -141,6 +134,24 @@ def is_compiled_correct(final_answer: str, agent_memory,
     finally:
         # clean up temp directory
         shutil.rmtree(temp_path)
+
+    if agent == "optimizer": 
+        match = re.search(r"__VEC_SCOPE__", final_answer)
+    if not match:
+        message = '''The code in your final answer is not optimized!
+        Make sure to optimize the cce code using vector instructions such as `vlds` before outputing your final answer.
+        '''
+        logger.error(message)
+        raise Exception(message)
+
+    if agent == "optimizer_manager": 
+        match = re.search(r"__VEC_SCOPE__", final_answer)
+    if not match:
+        message = '''The code in your final answer is not optimized!
+        Make sure you have optimized the individual partitions and have called the combiner and followed the `kernel debugging rules'
+        '''
+        logger.error(message)
+        raise Exception(message)
 
     # Write agent's response to the output directroy if checks pass (for RAG database)
     # if code is compiled and correct, the flow should move to the next partition so we increase partition number
@@ -232,14 +243,15 @@ def debugger_final_answer(final_answer: str, agent_memory,
     try:
         is_compilable(cce_file_temp, cce_flags)
         logger.info("CCE Code is compiled!")
-
-    # Check generated host code compiles and if cce code is correct
-    is_correct(False, temp_path,
-               experiment, gpp_flags, 
-               False)
-
-    # clean up temp directory
-    shutil.rmtree(temp_path)
+        # Check generated host code compiles and if cce code is correct
+        is_correct(False, temp_path,
+            experiment, gpp_flags, 
+            False)
+    except Exception as e:
+        raise Exception(e)
+    finally:
+        # clean up temp directory
+        shutil.rmtree(temp_path)
 
     # Write agent's response to the output directory if checks pass (for use in correctness checking)
     kernel_dir = os.path.dirname(kernel_path)

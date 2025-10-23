@@ -14,6 +14,8 @@ import json
 from kernel_mas import DATASET_PATH, CONFIG_PATH
 import logging
 from jinja2 import Template
+from pathlib import Path
+import shutil 
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -24,6 +26,11 @@ def main(args):
 
     # Check enironment variables
     check_env()
+
+    # Clear temp folder
+    temp_path = os.path.join(Path(__file__).parent.parent.parent, 'temp')
+    if os.path.exists(temp_path):
+        shutil.rmtree(temp_path)
 
     # Read config file 
     _, ext = os.path.splitext(args.config)

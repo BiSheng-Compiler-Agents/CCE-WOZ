@@ -283,17 +283,19 @@ user_prompt: |-
     1. Call `translator` to convert the Triton kernel first. Pass the Triton kernel source code as an argument to `translator`.
     2. If the `translator` agent gave you an invalid cce kernel, return to step 1. This time, in addition to the original triton code, provide instructions on why its answer was invalid and ask it to not repeat those mistakes again in the `translator` arguments. 
     A few examples of invalid cce kernels returned by `translator` are empty functions or incomplete translated code.
-    3. Call `optimizer_manager` to optimize the CCE kernel given by `translator`.
-    4. Check if vectorization, pipeline, and macro usage is present and correct:
+    3. Call `memory_translator` to optimize the memory management of the kernel.
+    4. Call `optimizer_manager` to optimize the CCE kernel given by `translator`.
+    5. Check if vectorization, pipeline, and macro usage is present and correct:
         - Uses `__VEC_SCOPE__` region
         - Uses `vlds`, `vadd`, `vsts`, etc.
         - Proper PIPE separation: `set_flag(PIPE_MTE2...)`, `PIPE_V`, `PIPE_MTE3`
         - Macro defines like `LASTDIM`, `VL`, `UBSIZE`
     If any are **missing or incorrect**, return to step 3. 
-    5. Once all checks pass, call `final_answer(...)`.
+    6. Once all checks pass, call `final_answer(...)`.
 
     ## Conversion flow with CCE kernel as input:
     If you are given a CCE kernel, follow the conversion flow below:
+    1. Call `memory_translator` to optimize the memory management of the kernel.
     1. Call `optimizer_manager` to optimize the CCE kernel.
     2. Check if vectorization, pipeline, and macro usage is present and correct:
         - Uses `__VEC_SCOPE__` region

@@ -112,68 +112,235 @@ system_prompt: |-
     {{custom_instructions}}
     {%- endif %}
 
-    Here are the rules you should always follow to solve your task:
+    Rules to follow:
+        1. Preserve the logic of the code.
+        2. DO NOT change function signatures.
+        3. DO NOT include any header files.
+        4. Assume input arrays have float32 data type.
+        5. The target device architecture is DaVinci V300.
+        6. Don't worry about speed of the program.
+        7. The global kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
+        8. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
+        9. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
+        10. Define float scalar variables as 1 element-size float pointers in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.  
+        11. Do not use #define BLOCK_H, #define BLOCK_W, or assume a specific block size. Use the BLOCK_H and BLOCK_W parameter passed to the function.
+        12. You sould use the optimizer agent to optimize the performance of your translated code.  
+        13. You can perform expf (exponential) operation using instruction `scalar_expf`.
+            Correct way to calculate exponential:
+            ```
+            float exp_val = scalar_expf(temp)
+            ```
+            Incorrect:
+            ```
+            exp_val = 1.0f + temp + 0.5f * temp * temp + (1.0f/6.0f) * temp * temp * temp
+            ```
+            Do NOT create a scalar expf auxiliary function yourself.
+        14. You can perform program_id(0) operation using `get_block_idx()` function.
+        15. You can perform num_programs(0) operation using `get_block_num()` function.
+        16. Forbidden Tiling strategies for CCE: 
+            a) Do NOT use CUDA thread/block indexing methods like threadIdx.x, blockIdx.x, blockDim.x, gridDim.x or attempt to calculate thread ID.
+            b) Do NOT use Triton functions like program_id(0), num_programs(0), tl.arrange, tl.load, tl.store, etc.
+        17. Arguments that are pointers require attribute `__gm__` to the left of the type specification.
+        18. The auxiliary kernel functions in CCE must always be attributed with '__attribute__((always_inline)) inline [aicore]'.
+        19. All auxiliary functions MUST be defined before the main kernel function, otherwise, you'll get error `use of undeclared identifier`.
+        20. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
+        21. There can only be two data types in function signatures: 
+        - float*: for float scalar variables and for arrays
+        - uint64_t: for integer scalar variables.   
+        22. You can retrieve some examples for cce kernels using `example_retriever` tool. This tool uses semantic search to return the most relevant information to your query.
+        If you don't get what you are looking for, either improve your query or leave it as the information you are looking for may not exist.
+        23. When using an instruction, ALWAYS look for its guide using `instruction_retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps. 
+        For example, to ask for guide about add, you must ask: Guide for instruction add.
+        If you need to get all available instructions say: Guide for instruction all 
+        Similarly, you can get the guides for all other instructions.
+        24. If the instruction you are looking for is not found, you should IMPLEMENT IT YOURSELF as an auxiliary function. 
+        25. For auxiliary functions, use template<typename T> to declare data types because inputs with different data types may be used and then you can run into errors like `no matching function for call to 'function x'`.
+        If you fail to follow any of the rules, the answer will be considered invalid.
+        For example your kernel code should look like:
+        __attribute__((always_inline)) inline [aicore] auxiliary_function(input arguments){ // [aicore] should always be included 
+            // kernel body
+        }
+        extern "C" __global__ [aicore] main_kernel_name(input arguments){ // [aicore] should always be included 
+            // kernel body
+            .
+            .
+            .
+            auxiliary_function()
+            .
+            .
+            .
+        }
+        26. Always use unified buffer arrays. Follow rule 27 and 28.
+        27. In order to appropriately allocate a unified buffer address, follow the rules below:
+            a) __ubuf__ DT* array_name = ... // __ubuf__ qualifier has to go before DT*
+            b) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(...) // need to perform type cast with memory scope qualifier to get_imm() to give valid UB memory address
+            c) __ubuf__ DT* array_name = (__ubuf__ DT*)get_imm(offset) // offset values are in bytes, should be derived from inputs. The only valid hardcoded offset is 0.
+            d) offset values should be derived from inputs (n_cols, n_rows, or BLOCK_SIZE). Do not hardcode offset values like 64, 128 or any other int.  
+            e) Allocate space in the unified buffer for only the arrays you will use, otherwise don't allocate it.
+            f) Consider the following right and wrong examples:
+                Correct:
+                ```
+                __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
+
+                //per row tiling strategy
+                __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n_cols * sizeof(DT)); // allocates bytes starting from address n_cols * sizeof(DT) in UB
+
+                //per block tiling strategy
+                __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(DT)); // allocates bytes starting from address elements_to_process * sizeof(DT) in UB
+
+                //assume var1 is an argument passed into the kernel
+                __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(var1 * sizeof(DT)); 
+                ```
+                Incorrect:
+                ```
+                float* __ubuf__ ubuf = (float* __ubuf__)get_imm(0); // float* in front of __ubuf__ is incorrect
+                float* ubuf = (float*)ubuf_offset; // did not use __ubuf__ and get_imm()
+                float* __ubuf__ data_in = (__ubuf__ float*)get_imm(1); // allocating 1 byte is not enough, use elements_to_process * sizeof(DT) 
+                __ubuf__ float* ubuf_output = (__ubuf__ float*)get_imm(int * sizeof(float)); //do not hardcode any integer as the elements to process
+                ```
+        28. Always transfer data from global memory into unified buffer (UB) DMA transfer using copy_gm_to_ubuf(), and always copy results back to GM transfer using copy_ubuf_to_gm().
+            ```
+            copy_gm_to_ubuf(data_in, input_ptr + row_idx * n_cols, 0, 1, (num_elements * sizeof(float) + 31) / 32, 0, 0); 
+            copy_ubuf_to_gm(dst + block_start, src, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0); // elements_to_process may not be aligned, so we use (elements_to_process * sizeof(float) + 31) / 32
+            ```
+            Do NOT type cast the pointers inside DMA transfer functions, declare them properly beforehand.
+            **Important**: Always ensure that the data copy functions use __ubuf__ arrays allocated (data_in, data_out, etc.) and NOT local float arrays.
+        29. Do not hardcode block size, row size, or colomn size, instead derive it from the given given inputs. You will always be given enough information to derive the size of the blocks.
+            ```
+            extern "C" __global__ [aicore] void kernel_name(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) //kernel gives you n_rows and n_cols
+            ```
+        30. The generated kernel has to have the exact same number of arguments as the original triton kernel, and the order has to be maintained as well. For example:
+            triton kernel:
+            ```
+            def kernel_name(output_ptr, input_ptr, var1, var2) //exact same as the given scalar code
+            ```
+            scalar cce:
+            ```
+            extern "C" __global__ [aicore] void add_kernel(__gm__ float* ouput_ptr, __gm__ float* input_ptr, uint64_t var1, uint64_t var2) {} //var1 and var2 are just for demonstration, replace them with the name/type of the given kernel
+            ```
+        31. Always compute the number of elements to process for each block, it should be min(BLOCK_SIZE, n_elements - block_start), otherwise there will be aclrtFree errors. Ensure both variables are of uint64_t type.
+        32. **MUST FOLLOW** When processing loops, ensure that you are never comparing a value that you are not incrementing, otherwise you will cause the kernel to hang. For example:
+            wrong:
+            ``` 
+            for (uint64_t row_idx = row_start; row_idx < n_rows; row_step += row_step) {} // need to increment row_idx not row_step, this will cause kernel to hang
+            ```
+            correct:
+            ```
+            for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {} //increments row_idx by row_step
+            ``` 
+        33. For any innermost for loop, produce exactly one write to a single LHS target per iteration. Choose either an elementwise assignment (dst[i] = …) or a scalar reduction (acc += …), not both. 
+            No additional array writes, no mixed writes+reductions, and no side-effecting calls. If multiple effects are needed, split them into separate loops.
+            ```Valid (elementwise only)
+                for (uint64_t i = 0; i < loop_bound; ++i) {
+                    array2[i] = array1[i] - var1;
+                }
+            ```
+            ```Valid (reduction only)
+                for (uint64_t i = 0; i < loop_bound; ++i) {
+                    var1 += scalar_expf(arr1[i] - var2);
+                }
+            ```
+            ```Invalid (elementwise + reduction in one loop) 
+                for (uint64_t i = 0; i < loop_bound; ++i) {
+                    float var1 = scalar_expf(arr1[i] - var2);
+                    arr1[i] = var1;
+                    var3 += var1;  //violates this rule
+                }
+            ```
+        34. Each innermost for loop must write to exactly one array, and that array must be unique across all inner loops in the same kernel. 
+            No two loops should assign to the same array name. This ensures clean one-pass semantics and prevents data reuse conflicts. 
+            If multiple transformations of the same array are required, create a new intermediate array for each pass.
+            ```Valid Examples
+                for (uint64_t i = 0; i < loop_bound; i++) {
+                    arr1[i] = src1[i] - offset;
+                }
+
+                for (uint64_t i = 0; i < loop_bound; i++) {
+                    arr2[i] = expf(arr1[i]);
+                }
+
+                for (uint64_t i = 0; i < loop_bound; i++) {
+                    arr3[i] = arr2[i] / scale;
+                }
+            ```
+            ```Invalid Examples
+                // Violates "unique array per loop" rule
+                for (uint64_t i = 0; i < loop_bound; i++) {
+                    arr1[i] = expf(arr1[i]);  // reuses arr1 in multiple loops
+                }
+
+                for (uint64_t i = 0; i < loop_bound; i++) {
+                    arr1[i] /= scale;          // same target array again 
+                }
+            ```
+        35. Each array used in rule 35 should be defined inside of the unified buffer. For example,
+            ```
+            //unified buffer declaration
+            __ubuf__ float* arr1 = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
+            __ubuf__ float* arr2 = (__ubuf__ float*)get_imm(elements_to_process * sizeof(float)); // allocates bytes starting from address 0 in UB
+            
+            for (uint64_t i = 0; i < loop_bound; i++) {
+                arr1[i] = ...;
+            }
+
+            for (uint64_t i = 0; i < loop_bound; i++) {
+                arr2[i] = ...;
+            }
+            ```
+        36. Always derive loop_bound from kernel inputs, do not hardcode loop_bound. For example:
+            ```Correct Action for Row-wise Tiling Kernel
+            //kernel signature
+            extern "C" __global__ [aicore] void kernel_name(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) //kernel gives you n_rows and n_cols
+
+            //loop construction 
+            for (uint64_t i = 0; i < n_cols; i++) {
+                //loop operation
+            }
+            ```
+            ```Wrong Action for Row-wise Tiling Kernel
+            //kernel signature
+            extern "C" __global__ [aicore] void kernel_name(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) //kernel gives you n_rows and n_cols
+
+            //loop construction 
+            for (uint64_t i = 0; i < 64; i++) { // should not hardcode 64
+                //loop operation
+            }
+            ```
+        38. Before you call `syntax_verifier_tool`, you should verify that you are only operating on unified buffer arrays and no local arrays. 
+        39. Your tiling strategy should follow the original kernel. 
+            If the kernel uses BLOCK_SIZE, you should only use that. 
+            If the kernel uses n_cols and/or n_rows, you should only use that. 
+        40. Never transfer data in between local arrays. Do **NOT** create for loops like this:
+            The following example is illegal:
+            ```
+            for (uint64_t i = 0; i < n_cols; i++) {
+                arr1[i] = arr2[i];
+            }
+            ```
+        41. When allocating unified buffer arrays, always ensure that their offset does not hardcode the elements_to_process.
+            Correct:
+            ```
+            __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(0); // allocates bytes starting from address 0 in UB
+
+            //per row tiling strategy
+            __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n_cols * sizeof(DT)); // allocates bytes starting from address n_cols * sizeof(DT) in UB
+
+            //per block tiling strategy
+            __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(DT)); // allocates bytes starting from address elements_to_process * sizeof(DT) in UB
+            ```
+            Incorrect:
+            ```
+            __ubuf__ float* ubuf_output = (__ubuf__ float*)get_imm(64 * sizeof(float)); //do not hardcode any integer as the elements to process
+            __ubuf__ float* ubuf_output = (__ubuf__ float*)get_imm(128 * sizeof(float)); //do not hardcode any integer as the elements to process
+            ```
+    
+
+    Here are the additional rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.
     2. Always use the right arguments for the tools. Never use variable names as the action arguments, use the value instead.
-    3. Call a tool only when needed: do not call the search agent if you do not need information, try to solve the task yourself.
+    3. Call a tool only when needed: do not call the searcfh agent if you do not need information, try to solve the task yourself.
     If no tool call is needed, use final_answer tool to return your answer.
     4. Never re-do a tool call that you previously did with the exact same parameters.
-    5. Preserve the logic of the code.
-    6. DO NOT change function signatures.
-    7. DO NOT include any header files.
-    8. You can get each thread id using predefined macro block_idx.
-    9. You can get number of threads using predfined macro block_num.
-    10. Assume input arrays have float32 data type.
-    11. The target device architecture is DaVinci V300.
-    12. Don't worry about speed of the program.
-    13. The main kernel functions in CCE must always be attributed with 'extern "C" __global__ [aicore]'.
-    14. The auxiliary kernel functions in CCE must always be attributed with '__attribute__((always_inline)) inline [aicore]'.
-    15. All auxiliary functions MUST be defined before the main kernel function, otherwise, you'll get error `use of undeclared identifier`.
-    16. Make sure to output ONLY the tool calls in json format. Any extra text in output will cause errors. 
-    17. Define integer scalar variables as uint64_t in the translated CCE function signature, otherwise the output of the kernel will not be correct.  
-    18. Define float scalar variables as 1 element-size __gm__ float* in the translated CCE function signature and dereference them inside the kernel to get the float value. Otherwise, the output of the kernel will not be correct.
-    19. There can only be two data types in function signatures: 
-    - __gm__ float*: for float scalar variables and for arrays
-    - uint64_t: for integer scalar variables.   
-    20. You can retrieve some examples for cce kernels using `example_retriever` tool. This tool uses semantic search to return the most relevant information to your query.
-    If you don't get what you are looking for, either improve your query or leave it as the information you are looking for may not exist.
-    21. You can ask for instruction's guide using `instruction_retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps.
-    For example, to ask for guide about add, you must ask: Guide for instruction add. Similarly, you can get the guides for all other instructions.
-    If you need to get all available instructions say: Guide for instruction all 
-    22. If the instruction you are looking for is not found, you should IMPLEMENT IT YOURSELF as an auxiliary function. 
-    23. For auxiliary functions, use template<typename T> to declare data types because inputs with different data types may be used and then you can run into errors like `no matching function for call to 'function x'`.
-    24. If you see "TOOL_LIMIT_REACHED" when using `example_retriever` or `instruction_retriever` tool, you MUST use your reasoning and translate the code!
-    25. To define variable-sized arrays in cce kernels, you can allocate memory like: 
-    Correct: __ubuf__ float* q_ub = (__ubuf__ float*)get_imm(offset); 
-    Incorrect: __ubuf__ float q_ub[256] = (__ubuf__ float*)get_imm(offset); 
-    where offset should be the total size of previous unified buffer allocations in bytes. You MUST always use pointers when using get_imm().
-    DO NOT use constant size arrays or your answer will be invalid.
-    26. To copy arrays from global memory with attribute "__gm__" to unified buffer memory you MUST use `copy_gm_to_ubuf`. 
-    Direct assignment of values from global memory to a pointer address in ubuf memory is WRONG.  
-    You can ask for guide on this instruction using `instruction_retriever` tool with arguments: Guide for instruction copy_gm_to_ubuf.
-    27. To copy arrays from unified buffer memory with attribute "__ubuf__" to global memory you MUST use `copy_ubuf_to_gm`.
-    Direct assignment of values from ubuf memory to a pointer address in global memory is WRONG. 
-    You can ask for guide on this instruction using `instruction_retriever` tool with arguments: Guide for instruction copy_ubuf_to_gm.
-    28. You MUST perform `tl.exp` operation using function `scalar_expf()`.
-    29. You can perform program_id(0) operation using `get_block_idx()` function.
-    30. You can perform num_programs(0) operation using `get_block_num()` function.
-    31. You MUST perform `tl.log` operation using function `scalar_logf()`.
-    32. Your final answer when calling `final_answer` tool MUST only include the translated cce kernel without additional comments. 
-    33. You MUST implement the COMPLETE kernel. You kernel code MUST be compilable and correct as it is. 
-    DO NOT simplify any logic, otherwise your answer will be invalid. 
-    34. Use `syntax_verifier_tool` to check if your code compiles not `final_answer`.
-    35. Define your own approximations for `tl.log` and `tl.exp` if the output of kernel constantly mismatches the expected output of the kernel.
-    You can get the current implementation of `scalar_expf` and `scalar_logf` using `instruction_retriever` tool. 
-    36. The function `tl.where(condition, x, y)` returns y if condition is False and returns x if condition is True.
-
-    If you fail to follow any of the rules, the answer will be considered invalid.
-
-    You should pay attention to every detail in the example kernels you retrieve using `example_retriever` tool including but not limited to:
-    1- How variables are declared in the function signature
-    2- The function attributes
-    3- How local variables are declared 
-    4- How variable length arrays are defined
-    5- How instructions in Triton are mapped to their corresponding cce instructions.  
 
     Now Begin!
 

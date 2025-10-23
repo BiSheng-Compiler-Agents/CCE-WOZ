@@ -46,9 +46,13 @@ vsts: |-
     - mask (input type: vector_bool):
       - Is the Predicate Register name.
     Working Example(s):
-      ```
+      ``` Example with a f32 vector 
+      __ubuf__ float* base_ptr = (__ubuf__ float*)get_imm(...);
+
+      __VEC_SCOPE__{
       vector_f32 vector_reg;
-      vsts(vector_reg, bases_ptr + offset, 0, NORM_B32, mask);
+      vsts(vector_reg, base_ptr + offset, 0, NORM_B32, mask);
+      }
       ```
 
 vsel: |-
@@ -104,6 +108,15 @@ vmuls: |-
         - Is the Predicate Register name.
       - mode (input type: T):
         - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+    Working Examples:
+      ```
+      vector_f32 vreg_1;
+      vector_f32 vreg_2;
+      float scalar_1 = 2.0f; //can be any float value.
+      vmuls(vreg_1, vreg_2, scalar_1, preg, MODE_ZEROING); // this multiplies vreg_2 with scalar_1 and stores into vreg_1, zeroing any inactive elements. 
+      ```
+    Important Notes:
+      - Do not load scalar_1 into a vector register and attempt to perform vector-vector multiplication with vmuls instruction.
 
 vadd: |-
   Instruction Syntax:
@@ -173,6 +186,20 @@ vsub: |-
       - Is the Predicate Register name.
     - mode (input type: T):
       - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+  Working Example(s):
+    ```Vector-Vector Subtraction
+    vsub(vreg_dst, vreg_1, vreg_2, mask, MODE_ZEROING); // subtracts vreg_2 from vreg_1 and stores into vreg_dst, all three vector registers must be vector_f32 type
+    ```
+    ```Vector-Scalar Subtraction
+    extern "C" __global__ [aicore] void subtract_scalar_kernel(..., ..., __gm__ DT* __restrict__ max_val, ...) {   
+    __ubuf__ float* val = (__ubuf__ float*)get_imm(...);
+    copy_gm_to_ubuf(val, global_ptr, 0, 1, 1, 0, 0)
+
+    __VEC_SCOPE__{
+      vdup(arr1, val[0], pset_b32(PAT_ALL), MODE_ZEROING);
+      vsub(vreg_dst, vreg_1, arr1[0], mask, MODE_ZEROING); // subtracts arr1[0] value from vreg_1 and stores into vreg_dst, all three vector registers must be vector_f32 type
+    }
+    ```
 
 vdiv: |- 
   Instruction Syntax:
@@ -507,7 +534,10 @@ vdup: |-
     - mode (input type: T2):
       - Is the Predication Mode indicator, it can only be "MODE_MERGING" or "MODE_ZEROING"
   Working Example(s):
-    - vdup(dst, src, preg_all, POS_LOWEST, MODE_ZEROING); // duplicate lowest element in src to all active lanes in dst, zeroing all active lanes according to preg_all
+    ```
+    vdup(dst, src, preg_all, POS_LOWEST, MODE_ZEROING); // duplicate lowest element in src to all active lanes in dst, zeroing all active lanes according to preg_all
+    ```
+
 
 vcmax: |-
   Instruction Syntax:
@@ -558,3 +588,34 @@ vcadd: |-
       - The default value is MODE_UNKNOWN.
   Working Example(s):
     - vcadd(vreg_dst, vreg_src, mask, MODE_ZEROING); // both vreg_dst and vreg_src must be vector_f32 type, this function will compute the addition value in vreg_src and write to all active lanes in vreg_dst, zeroing all inactive lanes according to mask
+
+vdups: |-
+  Instruction Syntax:
+    - vdups(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
+  Function Description:
+    - Duplicate one single value in the chosen (highest or lowest) element position of source vector register to all active element in the destination Vector Register.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src (input type: STYPE):
+      - Is the source scalar register name.
+      - STYPE: Is the type of scalar, must match the type of vector. Options include: uint8_t, int8_t, uint16_t, int16_t, half, uint32_t, int32_t, float.
+    - mask (input type: vector_bool):
+      - Is the Predicate Register Name.
+    - mode:
+      - Is the Predication Mode indicator, it can only be "MODE_MERGING" or "MODE_ZEROING"
+  Working Example(s):
+    ``` Template
+    vdups(dst, scalar, preg_all, MODE_ZEROING); // duplicate scalar to all active elements in dst, zeroing all active lanes according to preg_all
+    ``` 
+    ``` Example with f32, v64 vectors:
+    //pretend preg is defined
+
+    float scalar_val;
+
+    __VEC_SCOPE__ {
+      vector_f32 vreg;
+      vdups(vreg, scalar_val, preg, MODE_ZEROING); // duplicate scalar_val to all active elements in vreg, zeroing all active lanes according to preg
+    }
+    ```

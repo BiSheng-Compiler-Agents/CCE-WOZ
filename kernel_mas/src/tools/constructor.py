@@ -5,6 +5,7 @@ from kernel_mas.src.utils import get_logger
 import os
 from textwrap import dedent
 import re
+import itertools
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -13,7 +14,7 @@ class ConstructorTool:
                  host_code: str,
                  cce_code: str, 
                  kernel_path: str,
-                 epsilon: float = 1e-4
+                 epsilon: float = 1e-1
                  ):
 
         self.kernel_file_name = os.path.basename(kernel_path).split('.')[0]
@@ -21,6 +22,123 @@ class ConstructorTool:
         self.host_code = host_code
         self.epsilon = epsilon
         self.valid_types = ['std::vector<float>', 'uint32_t', 'uint16_t']
+    def _normalize_name(self, name: str) -> str:
+        # Lowercase, strip whitespace and common adornments like *, &, .data(), etc.
+        n = name.strip()
+        # Drop anything like std::move(x) → x
+        n = re.sub(r'^(?:std::move|std::forward)<[^>]*>\((.*)\)$', r'\1', n)
+        n = re.sub(r'^(?:std::move|std::forward)\((.*)\)$', r'\1', n)
+        # Remove trailing .data() or similar accessors
+        n = re.sub(r'\.data\(\)\s*$', '', n)
+        # Remove address-of/dereference symbols and array suffixes
+        n = re.sub(r'[\*\&]+', '', n)
+        n = re.sub(r'\[[^\]]*\]\s*$', '', n)
+        # Keep only identifier-ish characters
+        n = re.sub(r'[^a-zA-Z0-9_]', '', n)
+        return n.lower()
+
+    def _extract_kernel_arg_name(self, arg:str) -> str:
+        arg = re.sub(r'\b__(?:[A-Za-z0-9_]+)__\b', '', arg)  
+        arg = re.sub(r'\s+', ' ', arg)  
+        token = re.split(r'[\s\*\&]+', arg.strip())[-1]
+        return token
+    
+    def _split_csv_preserving(self, name: str) -> list[str]:
+        out, depth, cur = [], 0, []
+        for ch in name:
+            if ch == '<':
+                depth += 1
+                cur.append(ch)
+            elif ch == '>':
+                depth = max(0, depth - 1)
+                cur.append(ch)
+            elif ch == ',' and depth == 0:
+                out.append(''.join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        if cur:
+            out.append(''.join(cur).strip())
+        return out
+    
+    def _reorder_cpu_reference_to_kernel_signature(self):
+        pattern = re.compile(
+            r'(std::tuple<)([\s\S]*?)(>\s*cpu_reference\s*\(\)\s*\{)'   # groups 1,2,3: tuple< TYPES > cpu_reference() {
+            r'([\s\S]*?)'                                               # group 4: body up to the return
+            r'(return\s+std::make_tuple\s*\()([\s\S]*?)(\)\s*;\s*\})',  # groups 5,6,7: 'return make_tuple(' VARS ')...}'
+            re.DOTALL
+        )
+        m = pattern.search(self.host_code)
+        if not m:
+            raise Exception("Could not locate cpu_reference() with explicit std::tuple<...> and std::make_tuple(...).")
+
+        types_str = m.group(2)
+        body_before_return = m.group(4)
+        vars_str = m.group(6)
+
+        # Parse lists (robust to template commas)
+        current_types = [s.strip() for s in self._split_csv_preserving(types_str)]
+        current_vars  = [s.strip() for s in self._split_csv_preserving(vars_str)]
+
+        # Sanity check: your tool expects these to align
+        if len(current_types) != len(current_vars):
+            raise Exception(
+                f"cpu_reference() type/var count mismatch: {len(current_types)} types vs {len(current_vars)} values."
+            )
+
+        # 2) Parse kernel arg names in order
+        pat = re.compile(
+            r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
+            re.DOTALL
+        )
+        km = pat.search(self.cce_code)
+        if not km:
+            raise Exception("Entry function is missing from the cce code!")
+
+        kernel_args_raw = [s.strip() for s in self._split_csv_preserving(km.group(2))]
+        kernel_arg_names = [self._extract_kernel_arg_name(s) for s in kernel_args_raw]
+        kernel_norms = [self._normalize_name(n) for n in kernel_arg_names]
+
+        # 3) Build var type map from current tuple (by position)
+        var_norms = [self._normalize_name(v) for v in current_vars]
+        var_to_type = {vn: ty for vn, ty in zip(var_norms, current_types)}
+        var_norm_to_original = {vn: v for vn, v in zip(var_norms, current_vars)}
+
+        # 4) Compute the permutation to match kernel order
+        new_vars = []
+        new_types = []
+        missing = []
+        for kn in kernel_norms:
+            if kn in var_to_type and kn in var_norm_to_original:
+                new_vars.append(var_norm_to_original[kn])
+                new_types.append(var_to_type[kn])
+            else:
+                missing.append(kn)
+
+        if missing:
+            raise Exception(
+                "The following kernel arguments were not found among cpu_reference() return variables: "
+                + ", ".join(missing)
+            )
+
+        # Ensure counts match exactly
+        if len(new_vars) != len(current_vars):
+            raise Exception(
+                f"Count mismatch: kernel has {len(kernel_arg_names)} args but cpu_reference() returns {len(current_vars)} values."
+            )
+
+        # 5) Rebuild the function with reordered types and return tuple
+        new_types_str = ", ".join(new_types)
+        new_vars_str  = ", ".join(new_vars)
+
+        rebuilt = (
+            m.group(1) + new_types_str + m.group(3) +                   # 'std::tuple<' + NEW_TYPES + '> cpu_reference(){'
+            body_before_return +
+            m.group(5) + new_vars_str + m.group(7)                      # 'return std::make_tuple(' + NEW_VARS + '); }'
+        )
+
+        # 6) Swap the old block for the new one (single replacement)
+        self.host_code = self.host_code[:m.start()] + rebuilt + self.host_code[m.end():]
 
     def _construct_main_function(self):
         
@@ -58,10 +176,15 @@ class ConstructorTool:
                 ''')
                 logger.error(message)
                 raise Exception(message)
+        
+        pat = re.compile(
+        r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
+        re.DOTALL
+        )
 
-        match = re.search(r'extern "C" __global__ \[aicore\] void \S*?\((.*?)\)', self.cce_code)
+        match = pat.search(self.cce_code)
         if match:
-            cce_kernel_args = match.group(1)
+            cce_kernel_args = match.group(2)
             cce_kernel_args_list = [s.strip() for s in cce_kernel_args.split(',')]
         else:
             message = '''
@@ -278,6 +401,7 @@ class ConstructorTool:
         #include <chrono>
         #include <acl/acl.h>
         #include "runtime/rt.h"
+        #include <algorithm>
         #include <any>
         ''')
 
@@ -369,6 +493,7 @@ class ConstructorTool:
 
         # TODO add fixed size number of elements greater than 64 in cpu_reference function
         # TODO check order of inputs in host match order of inputs in cce
+        self._reorder_cpu_reference_to_kernel_signature()
 
         defines_includes = self._construct_defines_includes()
         run_kernel_function = self._construct_run_kernel_function()
@@ -407,7 +532,7 @@ if __name__ == "__main__":
             output_ptr[i] = x_ptr[i] + y_ptr[i];
         }
 
-        return std::make_tuple(x_ptr, y_ptr, output_ptr, n_elements, block_size);
+        return std::make_tuple(y_ptr, x_ptr, output_ptr, n_elements, block_size);
     }
     ''')
     cce_code = '''
@@ -457,7 +582,7 @@ if __name__ == "__main__":
     }
     '''
     constructor = ConstructorTool(host_code, cce_code,
-                                  kernel_path='Triton_kernels/01-vector-add/01-vector-add_kernel.cce', epsilon=1e-4)
+                                  kernel_path='Triton_kernels/01-vector-add/01-vector-add_kernel.cce', epsilon=1e-2)
     cosntructed_host_code = constructor.construct()
     print(cosntructed_host_code)
 

@@ -16,4 +16,5 @@ PARTITION = {
     "translator": 0,
     "optimizer": 0,
     "optimizer_manager": 0,
+    "memory_translator": 0,
 }

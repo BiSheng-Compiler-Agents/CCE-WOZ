@@ -1,0 +1,104 @@
+#define VL_t (256 / sizeof(float))
+extern "C" __global__ [aicore] void softmax_kernel(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) {
+    // Process one row per block
+    uint64_t row_idx = get_block_idx();
+    
+    // Only process if this is a valid row
+    if (row_idx >= n_rows) {
+        return;
+    }
+    
+    // Calculate start pointer for the row
+    uint64_t row_start_ptr = row_idx * n_cols;
+    
+    // Allocate unified buffer space for input and output
+    __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(n_cols * sizeof(float));
+    
+    // Copy input data to unified buffer
+    copy_gm_to_ubuf(data_in, input_ptr + row_start_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    
+    // Synchronize after copying data to UB
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    // Vectorized computation inside __VEC_SCOPE__
+    __VEC_SCOPE__ {
+        // Create a predicate for all elements
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        
+        // Step 1: Find maximum value in row
+        // Load first chunk to initialize max
+        uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+        vector_f32 vreg_max;
+        vlds(vreg_max, data_in, 0, NORM);
+        
+        // Compare with remaining chunks
+        for (uint16_t i = 1; i < loop_count; ++i) {
+            vector_f32 vreg_data;
+            vlds(vreg_data, data_in, i * VL_t, NORM);
+            vmax(vreg_max, vreg_max, vreg_data, pred_all, MODE_ZEROING);
+        }
+        
+        // Reduce max to scalar
+        float max_val;
+        vcmax(vreg_max, vreg_max, pred_all, MODE_ZEROING);
+        vdup(vreg_max, vreg_max, pred_all, POS_LOWEST, MODE_ZEROING);
+        
+        // Step 2: Subtract max for numerical stability
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = (n_cols - i * VL_t) < VL_t ? (n_cols - i * VL_t) : VL_t;
+            vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            vector_f32 vreg_data;
+            vlds(vreg_data, data_in, i * VL_t, NORM);
+            vsub(vreg_data, vreg_data, vreg_max, pred, MODE_ZEROING);
+            vsts(vreg_data, data_in, i * VL_t, NORM_B32, pred);
+        }
+        
+        // Step 3: Compute exp for each element
+        mem_bar(VST_VLD);
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = (n_cols - i * VL_t) < VL_t ? (n_cols - i * VL_t) : VL_t;
+            vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            vector_f32 vreg_data;
+            vlds(vreg_data, data_in, i * VL_t, NORM);
+            vexp(vreg_data, vreg_data, pred, MODE_ZEROING);
+            vsts(vreg_data, data_in, i * VL_t, NORM_B32, pred);
+        }
+        
+        // Step 4: Compute sum of all exp values
+        mem_bar(VST_VLD);
+        vector_f32 vreg_sum;
+        vbr(vreg_sum, 0.0f);
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = (n_cols - i * VL_t) < VL_t ? (n_cols - i * VL_t) : VL_t;
+            vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            vector_f32 vreg_data;
+            vlds(vreg_data, data_in, i * VL_t, NORM);
+            vadd(vreg_sum, vreg_sum, vreg_data, pred, MODE_ZEROING);
+        }
+        
+        // Reduce sum to scalar
+        float sum_val;
+        vcadd(vreg_sum, vreg_sum, pred_all, MODE_ZEROING);
+        vdup(vreg_sum, vreg_sum, pred_all, POS_LOWEST, MODE_ZEROING);
+        
+        // Step 5: Divide each exp by sum
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = (n_cols - i * VL_t) < VL_t ? (n_cols - i * VL_t) : VL_t;
+            vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            vector_f32 vreg_data;
+            vlds(vreg_data, data_in, i * VL_t, NORM);
+            vdiv(vreg_data, vreg_data, vreg_sum, pred, MODE_ZEROING);
+            vsts(vreg_data, data_out, i * VL_t, NORM_B32, pred);
+        }
+        mem_bar(VST_VLD);
+    }
+    
+    // Synchronize before copying data back to GM
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(output_ptr + row_start_ptr, data_out, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+}

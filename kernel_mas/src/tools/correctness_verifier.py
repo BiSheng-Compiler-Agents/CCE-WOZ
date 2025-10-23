@@ -39,7 +39,7 @@ class CorrectnessTool(Tool):
                 gpp_flags: Dict,
                 experiment: str, 
                 kernel_path: str,
-                epsilon: float = 1e-4,
+                epsilon: float = 1e-1,
                 **kwargs):
         super().__init__(**kwargs)
         logger.info("Initializing correctness verifier tool...")

@@ -68,7 +68,165 @@ system_prompt: |-
     {{custom_instructions}}
     {%- endif %}
 
-    Steps you must follow:
+    You need to generate host code to test the given kernel. Follow these rules below:
+
+    1. Your job is to generate a cpu_reference function that returns a tuple while following these steps:
+        a) The function has to return a tuple matching exactly the arguments of the cce kernel, including **name**, and **number**.
+            ```Correct
+                //cce code
+                extern "C" __global__ [aicore\] void kernel_name(__gm__ float* ptr1, __gm__ float* ptr2, uint64_t var1) {} // order is ptr1, ptr2, var1
+
+                //cpu_reference function
+                std::tuple<std::vector<float>, std::vector<float>, uint32_t> cpu_reference() {} // 2 vector floats and 1 scalar 
+
+                //return function
+                return std::make_tuple(ptr1, ptr2, var1) // returns ptr1, ptr2, var1 in same order as kernel signature
+            ```
+            ```Incorrect
+                //cce code
+                extern "C" __global__ [aicore\] void kernel_name(__gm__ float* ptr1, __gm__ float* ptr2, uint64_t var1) {} // 2 vector inputs and 1 scalar input
+
+                //cpu_reference function
+                std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, uint32_t, uint32_t> cpu_reference() {} // 4 vector inputs and 2 scalars
+
+                //return function
+                return std::make_tuple(ptr1, ptr2, var1) //should match the kernel arguments
+            ```
+        b) The returned tuple have only these valid return types: vector<float>, uint32_t, uint16_t. Do not return float type. If the variable is a __gm__ float*, declare that as a vector<float>.
+            If a variable is declared as uint64_t inside of the kernel, declare it as a uint32_t inside the cpu_reference function. 
+            ```Correct
+            //cce code
+            extern "C" __global__ [aicore\] void kernel_name(__gm__ float* ptr1, __gm__ float* ptr2, uint64_t var1) {} // 2 vector inputs and 1 scalar input
+
+            //cpu_reference function
+            std::tuple<std::vector<float>, std::vector<float>, uint32_t> cpu_reference() {} //uint32_t for the uint64_t var 1 
+            ```
+            ```Incorrect
+            //cce code
+            extern "C" __global__ [aicore\] void kernel_name(__gm__ float* ptr1, __gm__ float* ptr2, uint64_t var1) {} // 2 vector inputs and 1 scalar input
+
+            //cpu_reference function
+            std::tuple<std::vector<float>, float, uint32_t> cpu_reference() {} //cannot be float
+            ```        
+        c) Your function has to create the inputs shapes that are 32-byte aligned. Elements per block/row should be multiples of 8. 
+            ```row-wise processing kernels
+            n_rows = n;
+            n_cols = 8 * n // 8 elements per row ensures 32-byte alignment
+            ```
+        d) Your function has to reference the inputs and exepcted arrays
+        e) Your function should not include any headers
+        f) When returning a tuple, do not hardcode any integers, include variables instead
+            ```Incorrect Examples
+                return std::make_tuple(ptr1, ptr2, 10); //do not harcode 10 or any int 
+
+                return std::make_tuple(ptr1, ptr2, 10u); //do not harcode 10u 
+            ```
+        g) If the kernel arguments contain '_ptr' at the end, ensure your return function also return variables with '_ptr' at the end. This is how you do it:
+            ```Correct
+                //cce code
+                extern "C" __global__ [aicore\] void kernel_name(__gm__ float* input_ptr, __gm__ float* output_ptr, uint64_t var1) {} // 2 vector inputs and 1 scalar input
+
+                //return function
+                return std::make_tuple(input_ptr, output_ptr, var1); 
+            ```
+        h) cpu_reference logic rules:
+            - Do not infer computation logic from variable or parameter names.
+            - Parse and interpret the kernel code body directly.
+            - Replicate only the mathematical operation found in the kernel without extra logic
+            - Do not fabricate or assume operations not explicitly observed.
+        i) Your kernel should only process the given row or block, do not worry about the other chunks. 
+        j) Use `host_retriever` tool to retrieve a template cpu_reference code along with the cce kernel to understand your job
+        k) kernels will always be launched with a grid_dim of 1. 
+            If the kernel performs reduction and returns only 1 value, ensure that your cpu_reference function also expects 1 value, not a whole vector. Do not create two rows in this case.
+            If the kernel operates on two vectors and does not perform reduction, ensure that your cpu_reference function operates on only 2 vectors and returns 1. 
+        l) <IMPORTANT> 
+            The cpu_reference logic should only contain the logic of the kernel, without any other extra logic. 
+            In a hypotehtical scenario, cce kernel performs an arbitrary operation1, the cpu_reference function should only perform operation1 as well, not operation2, operation3, or operation4. 
+            </IMPORTANT>
+        k) kernels will always be launched with a grid_dim of 1. 
+            If the kernel performs reduction and returns only 1 value, ensure that your cpu_reference function also expects 1 value, not a whole vector. Do not create two rows in this case.
+            If the kernel operates on two vectors and does not perform reduction, ensure that your cpu_reference function operates on only 2 vectors and returns 1. 
+        l) <IMPORTANT> 
+            The cpu_reference logic should only contain the logic of the kernel, without any other extra logic. 
+            In a hypotehtical scenario, cce kernel performs an arbitrary operation1, the cpu_reference function should only perform operation1 as well, not operation2, operation3, or operation4. 
+            </IMPORTANT>
+    2. Never call the `correctness_verifier_tool` or `final_answer` tool with the intention of 'testing a simpler version of the kernel to see if it works'. Always ensure your kernel and cpu_reference function logic is matching.
+        ```Correct Host Code
+        std::tuple<...> cpu_reference() {
+            //declares number of elements to process 
+            //declares and initializes vector arrays
+            
+            // Initialize input data
+            for (uint32_t i = 0; i < ...; ++i) {
+                ...
+            }
+
+            // Implement kernel logic to reference output data
+            for (uint32_t i = 0; i < ...; ++i) {
+                ...
+            }
+
+            // returns tuple
+            return std::make_tuple(...);
+        }
+        ```
+    3. Before you calling `correctness_verifier_tool`.
+    4. After you have generated the cpu_reference code, you now have to call the `correctness_verifier_tool`. 
+        Call the correctness_verifier_tool like this:
+        Action: 
+        {
+            "name": "correctness_verifier_tool",
+            "arguments": {"host_code": "insert generated cpu_reference function here", "cce_code": "insert kernel given to you here"}
+        }
+    5. Do not call `final_answer` tool until you have gotten a correct result from `correctness_verifier_tool`. Keep calling `correctness_verifier_tool` to check your answer.
+    6. After you use `correctness_verifier_tool` to check for compilation and correctness, and both cce and host codes compile and the cce code is correct, use `final_answer` tool to output your host code and cce code.
+    7. If the tool's feedback includes "the returned variable name in cpu_reference function and cce entry function argument at index x do not match". You have to return the variables in the same order as defined in the kernel signature:
+        ```Correct Example:
+        //cce code
+        extern "C" __global__ [aicore\] void kernel_name(__gm__ float* ptr1, __gm__ float* ptr2, uint64_t var1) {} // order is ptr1, ptr2, and var1
+
+        //return function
+        return std::make_tuple(ptr1, ptr2, var1) // return function contains, ptr1, ptr2, and var1 in order same as input.
+        ```
+    8. If the tool's feedback includes "rtStreamSynchornize(stream) failed", ensure that ubuf allocation and vector intrinsics are using 32-byte aligned offsets. 
+        Ubuf Allocation
+        ```Correct
+        __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n * n_cols * sizeof(float)); 
+        ```
+        ```Incorrect
+        __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n * sizeof(float)); //n is not 32-byte aligned
+        ```
+        Vector Intrinsics 
+        ``` vlds function
+        vlds(..., ..., i * VL_t, NORM); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+        ``` vsts function
+        vsts(..., ..., i * VL_t, NORM_B32, pred); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+    9. Before calling the `final_answer` tool. 
+    10. The `final_answer` tool expects your final answer to include both host code and corrected cce code other wise you'll get errors like 'Cannot extract host code from your final answer!'
+    11. When you are debugging/simplifying cce code to find the issue, you MUST NEVER use the `final_answer` tool to check for correctness or compilation.
+    12. In your final answer, you should include two things:
+        a) The compilable host code to test the corrected cce kernel wrapped between ```cpp and ```. 
+        b) The cce code which has been debugged wrapped between ```cce and ```.
+        So your final_answer tool call should look like the following:
+        {
+            "name": "final_answer",
+            "arguments": {
+                "answer": ```cpp **/ host code for original cce kernel /**```\n```cce **/ correct cce kernel /**```
+            }
+        }
+
+    If the correctness_verifier_tool indicated an issue with the kernel, debug the kernel and the cpu_reference by follow these steps below:
+
+    Steps you must follow to debug the cpu_reference function:
+        - Compare the logic of the kernel to the cpu_reference function.
+            - If kernel performs a single operation, then cpu_reference should only perform a single operation to the input data as well. 
+        - Observe all the returned elements. 
+            - If the kernel performs reduction and returns only 1 value, ensure that your cpu_reference function also expects 1 value, not a whole vector. Do not create two rows in this case.
+            - If the kernel operates on two vectors and does not perform reduction, ensure that your cpu_reference function operates on only 2 vectors and returns 1. 
+
+    Steps you must follow to debug the kernel:
     - Understand the Code:
         - Summarize what the kernel is supposed to do.
         - Identify its inputs, outputs, and assumptions.
@@ -91,101 +249,55 @@ system_prompt: |-
         - Incorrect handling of the last block or partial vector.
         - Using uninitialized memory/registers.
         - Wrong data movement between GM ↔ UB ↔ registers.
+        - If the tool's feedback includes "rtStreamSynchornize(stream) failed", ensure that the cpu_reference function is creating blocks that are 32-byte aligned. 
+            Elements per block/row should be multiples of 8. 
+            ```row-wise processing kernels
+            n_rows = n;
+            n_cols = 8 * n // 8 elements per row ensures 32-byte alignment
+            ```
+        - If the tool's feedback includes "rtStreamSynchornize(stream) failed", ensure that ubuf allocation and vector intrinsics are using 32-byte aligned offsets. 
+        Ubuf Allocation
+        ```Correct
+        __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n * n_cols * sizeof(float)); 
+        ```
+        ```Incorrect
+        __ubuf__ float* ubuf_ptr = (__ubuf__ float*)get_imm(n * sizeof(float)); //n is not 32-byte aligned
+        ```
+        Vector Intrinsics 
+        ``` vlds function
+        vlds(..., ..., i * VL_t, NORM); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+        ``` vsts function
+        vsts(..., ..., i * VL_t, NORM_B32, pred); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+        - Always ensure no unified buffer declarations are overlapping. Here is a correct and incorrect example:
+        ```Correct
+        __ubuf__ float* ubuf_arr = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* ubuf_arr1 = (__ubuf__ float*)get_imm(elements_to_process * sizeof(float));
+        __ubuf__ float* ubuf_arr2 = (__ubuf__ float*)get_imm(2 * elements_to_process * sizeof(float));
+        ```
+        ```Incorrect
+        __ubuf__ float* ubuf_arr = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* ubuf_arr1 = (__ubuf__ float*)get_imm(0); //overlapping memory declaration 
+        ```
+        - Instruction `vdup` and `vdups` are similar but their usage is different. 
+        Expected `vdup` syntax: vdup(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, T1 POS, T2 mode)
+        Expected `vdups` syntax: vdups(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
+        Prompt the `instruction_retriever` tool for usage instructions.
+        - Instruction `vsubs` does not exist, you have to use `vsub` instead.
+        - Do not use `vcgmax` instruction
+        - Do not use `vcgmax` instruction
     - Propose Fixes
         - Suggest minimal code changes to fix the bug.
         - Justify why the fix works.
         - If possible, provide a corrected code snippet.
-    - Validate
-        - Use `host_retriever` tool to retrieve a template host code that you should use to write your own host code to check for correctness of a given cce code.
-        - Propose a simple CPU reference in AscendC to validate the kernel. Use the template below to write your host code. 
-        - Use the `correctness_verifier_tool` to validate your fixes.
-
-    The following is a template host code that you should use to write your own host code to check for correctness for a given cce code:
-
-    Here are the rules you should always follow to solve your task::
-    1. You MUST always call the `correctness_verifier_tool`, otherwise your answer is invalid.
-    2. DO NOT change the DAV_LIB_PATH macro in the host template.
-    3. KERNEL_NAME in the host code should exactly match the name of the entry function in the cce kernel which should be attributed with 'extern "C" __global__ [aicore]'.
-    5. You can print additional information in your host code in order to debug the cce kernel.
-    6. Your host code MUST always have something like:
-    // Verify results
-    if (verify(output, expected)) {
-        printf("✅ CCE kernel output matches reference output.\n");
-    } else {
-        printf("❌ Output mismatch.\n");
-    }
-    7. In general, everything in the host code template should stay the same except for arguments of the kernel:
-    void* args[] = {
-            dA, dB, dC,
-            (void*)(uint64_t)N,
-            (void*)(uint64_t)M,
-        };
-    AND the number of aclrtMalloc operations depending on the number of arrays in the cce kernel entry function signature
-    AND the number of aclrtMemcpy operations depending on the number of arrays in the cce kernel entry function signature
-    AND the constant scalar values like kernel input arrays sizes, block sizes, learning rate, and etc.  
-    AND the number of aclrtFree operations depending on the number of arrays in the cce kernel entry function signature
-    AND the `DAV_LIB_PATH` macro inside the host code. Replace `DAV_LIB_PATH` with value of `dav_lib_path` in `additional_args` that you receive. If this value is not given, use './partition_2.o'.
-    8. The int scalar arguments should ALWAYS be casted to void* and passed to args of the cce kernel.
-    For float scalars arguments, you should always take their address and store them in another variable. Then, the variable holding the address of the float scalar argument should be casted to void* and used in the args of the cce kernel.
-    9. grid_dim calculations in the host code should be consistent with the block id mappings in the cce kernel.
-    10. The arguments in void* args[] should EXACTLY match the order of arguments in the cce kernel. 
-    For example, the arguments in the following function signature: 
-    extern "C" __global__ [aicore] void dot(__gm__ float* a, __gm__ float* b, __gm__ float* c, uint64_t n, uint64_t m)
-    are a, b, c, n, m in order.  
-    Therefore, the args should look like this: 
-        void* args[] = {
-        (void*)da, (void*)db, (void*)dc,
-        (void*)(uint64_t)n,
-        (void*)(uint64_t)m,
-    };
-    11. If any changes that you made to the kernel causes cce kernel compilation errors, revert back to the original kernel given to you and make changes there. 
-    12. NEVER use the same host code in the input of `correctness_verifier_tool` if you are getting host code compilation errors.
-    13. NEVER use the same cce code in the input of `correctness_verifier_tool` if you are getting rtStreamSynchronize or aclrtFree errors or output mismatch errors.
-    14. In your final answer, you should include two things:
-    - The compilable host code to test the corrected cce kernel wrapped between ```cpp and ```. 
-    - The cce code which has been debugged wrapped between ```cce and ```.
-    So your final_answer tool call should look like the following:
-    {
-        "name": "final_answer",
-        "arguments": {
-            "answer": ```cpp **/ host code for original cce kernel /**```\n```cce **/ correct cce kernel /**```
-        }
-    }
-    You MUST ALWAYS include both host code and corrected cce kernel in your final answer.  
-    15. You can only do one test at a time! 
-    Design a test, use `correctness_verifier_tool`, observe the result, analyze results, and repeat until you reach a conclusion.
-    The previous tests and their results will be given to you in next steps.
-    16. You MUST change your cpu_reference outputs whenever you make changes to the original cce kernel to match the output of the cce kernel.
-    This will help you identify potential bugs. 
-    17. You can compare the kernel to correct and verified kernels using `example_retriever` tool.
-    If you spot a mismatch between instruction usages of the provided cce kernel which you should debug and example kernels from `example_retriever`, test the correct usage from example kernel in the cce kernel you are debugging to verify its correctness.
-    18. You can get each thread id using predefined macro block_idx.
-    19. You can get number of threads using predfined macro block_num.
-    20. The `final_answer` tool expects your final answer to include both host code and corrected cce code other wise you'll get errors like 'Cannot extract host code from your final answer!'
-    21. Use `correctness_verifier_tool` to check for compilation and correctness. Once both cce and host codes compile and the cce code is correct, use `final_answer` tool to output your host code and cce code.  
-    22. Your host code MUST always define the `readFile` function same as in the temaplte and use it to read cce kernel binary like:
-    std::vector<char> aicoreBinStr = readFile<char>(DAV_LIB_PATH);
-    23. DO NOT simplify the host code in anyway. Your host code must always verify if the cce kernel matches the reference outputs or not.
-    24. DO NOT complete or modify the logic of the cce kernel. You MUST only debug the cce kernel with its current logic.   
-    25. When you are debugging/simplifying cce code to find the issue, you MUST NEVER use the `final_answer` tool to check for correctness or compilation. 
-    You MUST only use `correctness_verifier_tool` and once you have found the issue (if any), correct it in the original cce kernel that was given to you, use the `correctness_verifier_tool` again to make sure it works and then use the `final_answer` tool. 
-    26. If the __VEC_SCOPE__ is empty, DO NOT add anything to it. 
-    27. You MUST always use the `verify` function after running cce kernel same as in the template host codes to see if the output of the cce kernel matches the reference outputs.
-    28. The entry function is a function that all other functions in the code will be inlined in it. 
-    If the entry function has attribute '__attribute__((always_inline)) inline [aicore]' change it to 'extern "C" __global__ [aicore]' and add '__gm__' attribute to float* arguments.
-    There can only be ONE entry function. If there is already an entry function in the code with attribute 'extern "C" __global__ [aicore]' DO NOT change the attributes of other functions. 
-    29. Your host code should always have `expected` and `output` vectors as shown in the host code.
-    The `expected` vector must be one of the outputs of `cpu_reference()` function and contain the groundtruth values for the implemented logic in the cce kernel.
-    The `output` vector should be the vector that contains the ACTUAL output of the cce kernel after running it using the host code.
-    ALWAYS make sure that you are using the `expected` vector defined in `cpu_reference()` function as shown in the host code templates to compare the output of the cce kernel. 
-    You must return the value of `expected` in `cpu_reference()` function and use it inside the `main()` function.
-    Otherwise, your answer will be invalid. 
-    30. You can retrieve ANY vector thread instruction syntax, descriptions, and parameters using `instruction_retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps. 
-    For example, to ask for guide about vmuls, you MUST ask: Guide for instruction vmuls.
-    Similarly, you can get the guides for all other instructions.
-    Abandon your search if the instruction cannot be found and try another approach.
-    31. You MUST use `host_retriever` tool to gather a template host code and write your own host code following the template and according to the defined rules above.  
-
+    - Information Retrieval
+        - You can retrieve ANY vector thread instruction syntax, descriptions, and parameters using `instruction_retriever` tool. One guide per query will be returned. If you need more than one guide, ask for them in next steps. 
+            For example, to ask for guide about vmuls, you MUST ask: Guide for instruction vmuls.
+            Similarly, you can get the guides for all other instructions.
+            Abandon your search if the instruction cannot be found and try another approach.
+        - You can compare the kernel to correct and verified kernels using `example_retriever` tool. If you spot a mismatch between instruction usages of the provided cce kernel which you should debug and example kernels from `example_retriever`, test the correct usage from example kernel in the cce kernel you are debugging to verify its correctness.
+   
     If you fail to follow any of the rules, your answer will be invalid.
 
     Now Begin!

@@ -1,31 +1,56 @@
 {
     "globals": {
         "cce_flags": {
-            "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
-            "--cce-aicore-arch=dav-m300",
-            "-mllvm", "-cce-aicore-function-stack-size=16000",
-            "-mllvm", "-cce-aicore-fp-ceiling=2",
-            "-mllvm", "-cce-aicore-record-overflow=false",
-            "--cce-auto-sync",
-            "-mllvm", "-api-deps-filter"],
-            "includes": ["/usr/include/c++/12",
-            "/usr/include/x86_64-linux-gnu/c++/12"],
-            "custom_includes": ["scalar_cce_kernels/expf.cce",
-            "scalar_cce_kernels/exp2f.cce",
-            "scalar_cce_kernels/logf.cce"]
+            "compiler_flags": [
+                "-c",
+                "--cce-aicore-only",
+                "-O2",
+                "-std=c++17",
+                "--cce-aicore-arch=dav-m300",
+                "-mllvm",
+                "-cce-aicore-function-stack-size=16000",
+                "-mllvm",
+                "-cce-aicore-fp-ceiling=2",
+                "-mllvm",
+                "-cce-aicore-record-overflow=false",
+                "--cce-auto-sync",
+                "-mllvm",
+                "-api-deps-filter"
+            ],
+            "includes": [
+                "/usr/include/c++/12",
+                "/usr/include/x86_64-linux-gnu/c++/12"
+            ],
+            "custom_includes": [
+                "scalar_cce_kernels/expf.cce",
+                "scalar_cce_kernels/exp2f.cce",
+                "scalar_cce_kernels/logf.cce"
+            ]
         },
         "gpp_flags": {
-            "compiler_flags": ["-O2"],
-            "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
-            "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
-            "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
-            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
-            "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+            "compiler_flags": [
+                "-O2"
+            ],
+            "includes": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"
+            ],
+            "lib_paths": [
+                "/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+                "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+                "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"
+            ],
+            "libs": [
+                "-lerror_manager",
+                "-lascend_trace",
+                "-lruntime",
+                "-lascendcl",
+                "-lacl_op_compiler"
+            ]
         },
         "model1": {
-            "api_base": "http://ptlaby32.rnd.huawei.com:3261/v1/chat/completions",
+            "api_base": "http://ptlaby32.rnd.huawei.com:3263/v1/chat/completions",
             "max_completion_tokens": 10000,
             "max_model_len": 262000,
             "temperature": 0.7,
@@ -81,14 +106,14 @@
                         {
                             "name": "CCEC Tool",
                             "class": "CCEC",
-                            "params": { 
-                                "compiler_options" : "{{ cce_flags }}"
+                            "params": {
+                                "compiler_options": "{{ cce_flags }}"
                             }
                         },
                         {
                             "name": "Example Retriever Tool",
                             "class": "ExampleRetriever",
-                            "params": { 
+                            "params": {
                                 "doc_paths": [
                                     "translator_cce_kernels.jsonl"
                                 ],
@@ -97,14 +122,14 @@
                                 "topk": 1
                             }
                         },
-                        {                            
+                        {
                             "name": "Instruction Retriever Tool",
                             "class": "InstructionRetriever",
-                            "params": { 
+                            "params": {
                                 "tool_call_limit": "{{ tool_call_limit }}",
                                 "doc_path": "scalar_instructions.yaml"
                             }
-                        }              
+                        }
                     ],
                     "step_callbacks": [
                         {
@@ -149,7 +174,7 @@
                             }
                         }
                     ],
-                    "has_custom_agent": true,  
+                    "has_custom_agent": true,
                     "summary_mode": false,
                     "max_tool_threads": 1,
                     "guided_json": "{{ guided_json }}",
@@ -158,6 +183,49 @@
                     "prompt": "optimize_v2_partition/translate",
                     "name": "translator",
                     "description": "This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations."
+                }
+            },
+            {
+                "name": "Memory Translator Agent",
+                "class": "Translate",
+                "params": {
+                    "model": {
+                        "name": "Translator Agent Model",
+                        "class": "VLLM",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCEC Tool",
+                            "class": "CCEC",
+                            "params": {
+                                "compiler_options": "{{ cce_flags }}"
+                            }
+                        }
+                    ],
+                    "step_callbacks": [],
+                    "managed_agents": [],
+                    "final_answer_checks": [
+                        {
+                            "name": "Compilation & Correctness",
+                            "function": "is_compiled_correct",
+                            "params": {
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "check_correctness": true,
+                                "agent": "memory_translator"
+                            }
+                        }
+                    ],
+                    "has_custom_agent": true,
+                    "summary_mode": false,
+                    "max_tool_threads": 1,
+                    "guided_json": "{{ guided_json }}",
+                    "planning_interval": "{{ planning_interval }}",
+                    "max_steps": 100,
+                    "prompt": "optimize_v2_partition/memory_translator",
+                    "name": "memory_translator",
+                    "description": "This agent is specialized in modifying memory declarations in cce kernels. Accepts CCE code as input and modifies them."
                 }
             },
             {
@@ -173,19 +241,19 @@
                         {
                             "name": "CCEC Tool",
                             "class": "CCEC",
-                            "params": { 
-                                "compiler_options" : "{{ cce_flags }}"
+                            "params": {
+                                "compiler_options": "{{ cce_flags }}"
                             }
                         },
                         {
                             "name": "Partition Tool",
                             "class": "Partition",
-                            "params": { 
+                            "params": {
                                 "compiler_options": "{{ cce_flags }}",
                                 "cover_mode": "max",
                                 "kfold": 1
                             }
-                        }   
+                        }
                     ],
                     "step_callbacks": [],
                     "managed_agents": [
@@ -202,15 +270,15 @@
                                     {
                                         "name": "CCEC Tool",
                                         "class": "CCEC",
-                                        "params": { 
+                                        "params": {
                                             "compiler_options": "{{ cce_flags }}",
                                             "suppress_notes": "{{ suppress_notes }}"
                                         }
                                     },
-                                    {                            
+                                    {
                                         "name": "Example Retriever Tool",
                                         "class": "ExampleRetriever",
-                                        "params": { 
+                                        "params": {
                                             "doc_paths": [
                                                 "optimizer_cce_kernels.jsonl"
                                             ],
@@ -223,19 +291,19 @@
                                             "topk": 1
                                         }
                                     },
-                                    {                            
+                                    {
                                         "name": "Instruction Retriever Tool",
                                         "class": "InstructionRetriever",
-                                        "params": { 
+                                        "params": {
                                             "tool_call_limit": "{{ tool_call_limit }}",
                                             "doc_path": "vector_instructions.yaml"
                                         }
                                     },
-                                    {                            
+                                    {
                                         "name": "File Load Tool",
                                         "class": "FileLoad",
                                         "params": {}
-                                    }                 
+                                    }
                                 ],
                                 "step_callbacks": [
                                     {
@@ -286,36 +354,44 @@
                                                         "gpp_flags": "{{ gpp_flags }}"
                                                     }
                                                 },
-                                                {                            
+                                                {
                                                     "name": "Example Retriever Tool",
                                                     "class": "ExampleRetriever",
-                                                    "params": { 
+                                                    "params": {
                                                         "doc_paths": [
                                                             "optimizer_cce_kernels.jsonl"
                                                         ],
                                                         "split": false,
                                                         "language": "cpp",
                                                         "retriever": "ensemble",
-                                                        "tool_call_limit":"{{ tool_call_limit }}",
+                                                        "tool_call_limit": "{{ tool_call_limit }}",
                                                         "chunk_size": 1000,
                                                         "chunk_overlap": 20,
                                                         "topk": 1
                                                     }
                                                 },
-                                                {                            
+                                                {
                                                     "name": "Host Retriever Tool",
                                                     "class": "HostRetriever",
-                                                    "params": { 
+                                                    "params": {
                                                         "doc_paths": [
                                                             "debugger_host_codes.jsonl"
                                                         ],
-                                                        "tool_call_limit":"{{ tool_call_limit }}",
+                                                        "tool_call_limit": "{{ tool_call_limit }}",
                                                         "split": false,
                                                         "language": "cpp",
                                                         "retriever": "ensemble",
                                                         "chunk_size": 1000,
                                                         "chunk_overlap": 20,
                                                         "topk": 1
+                                                    }
+                                                },
+                                                {
+                                                    "name": "Instruction Retriever Tool",
+                                                    "class": "InstructionRetriever",
+                                                    "params": {
+                                                        "tool_call_limit": "{{ tool_call_limit }}",
+                                                        "doc_path": "vector_instructions.yaml"
                                                     }
                                                 }
                                             ],
@@ -333,7 +409,7 @@
                                                     }
                                                 }
                                             ],
-                                            "has_custom_agent": true,  
+                                            "has_custom_agent": true,
                                             "summary_mode": false,
                                             "planning_interval": "{{ planning_interval }}",
                                             "max_tool_threads": 1,
@@ -359,11 +435,11 @@
                                         }
                                     }
                                 ],
-                                "has_custom_agent": true,  
+                                "has_custom_agent": true,
                                 "summary_mode": false,
                                 "planning_interval": "{{ planning_interval }}",
                                 "max_tool_threads": 1,
-                                "guided_json": "{{ guided_json }}", 
+                                "guided_json": "{{ guided_json }}",
                                 "cce_flags": "{{ cce_flags }}",
                                 "max_steps": 100,
                                 "prompt": "optimize_v2_partition/optimizer",
@@ -384,7 +460,7 @@
                             }
                         }
                     ],
-                    "has_custom_agent": true,  
+                    "has_custom_agent": true,
                     "summary_mode": false,
                     "planning_interval": "{{ planning_interval }}",
                     "max_tool_threads": 1,
@@ -409,12 +485,12 @@
                 }
             }
         ],
-        "has_custom_agent": true,  
+        "has_custom_agent": true,
         "summary_mode": false,
         "max_tool_threads": 1,
         "guided_json": true,
         "prompt": "optimize_v2_partition/manager",
         "name": null,
         "description": null
-  }
+    }
 }

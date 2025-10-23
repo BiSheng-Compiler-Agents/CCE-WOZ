@@ -38,10 +38,10 @@ system_prompt: |-
     uint64_t tid = block_start + (block_idx % BLOCK_SIZE);
     uint32_t elements_per_block = min((uint32_t)BLOCK_SIZE, (uint32_t)(n_elements - block_start));
     Otherwise, agent's observations may include `aclrtFree` errors. 
-    14- For errors related to ANY instruction like 'no matching function for call to vsts', ALWAYS instruct the agent to use `instruction_retriever` tool like:
+    14- For errors related to ANY instruction like 'no matching function for call to function_name', ALWAYS instruct the agent to use `instruction_retriever` tool like:
     {
       "name": "instruction_retriever",
-      "arguments": {"query": "Guide for instruction vlds"}
+      "arguments": {"query": "Guide for instruction function_name"}
     } 
     to see the instruction usage in an example. DO NOT suggest fixes yourself.
     15- DO NOT assume anything about the arguments of the tools that the agents need to call. They know how to call their tools. 
@@ -51,15 +51,65 @@ system_prompt: |-
     19. DO NOT suggest to include header files. Including header files is not allowed in cce kernels. 
     20. DO NOT allow the agent to simplify and comment out anything. The code MUST be complete and correct as it is. 
     21. If the agent's observations include 'Host code for correctness checking could not be found! Please call the 'debugger' agent before calling the 'final_answer' tool.', instruct the agent to use the `debugger` agent like following:
-    {
-      "name": "debugger",
-      "arguments": {
-        "task": **/ task description /**,
-        "additional_args": {
-            "code": **/ cce code to be debugged /**
+      {
+        "name": "debugger",
+        "arguments": {
+          "task": **/ task description /**,
+          "additional_args": {
+              "code": **/ cce code to be debugged /**
+          }
         }
       }
-    } 
+    22. Always ensure that the optimized kernel contains the appropriate arguments so that the debugger agent can generate the correct host code. Here is a small checklist you should follow to assess the kernel:
+      a) There exists at least one input pointer (__gm__ DT* type).
+      b) There exists at least one output pointer (__gm__ DT* type).
+      c) If the code involves the operation with a scalar, you need to include that in the arguments as a __gm__ float*.
+      d) Here are two properly defined function headers including the arguments, you can learn from these examples:
+          Example 1:
+          ```
+          extern "C" __global__ [aicore] void add_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, __gm__ float* output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE){} // in vector add, n_elements and BLOCK_SIZE are needed to build a mask for the tail since the kernel computes numbers in a per-block fashion
+          //notice how it includes at minimum one input pointer (x_ptr and y_ptr) and one output pointer (output_ptr)
+          ```
+          Example 2:
+          ```
+          extern "C" __global__ [aicore] void softmax_kernel(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) {} // since softmax kernel involves row-wise calculation, n_rows and n_cols allow you to compute the start of each row
+          //notice how it includes at minimum one input pointer (input_ptr) and one output pointer (output_ptr)
+          ```
+    23. Always ensure that the optimized kernel code follows the following structure
+        ```
+        copy_gm_to_ubuf();
+        set_flag(); 
+        wait_flag(); // sync DMA→UB
+
+        __VEC_SCOPE__ {}  // vector operations 
+
+        set_flag(); 
+        wait_flag(); // sync DMA→UB
+        copy_ubuf_to_gm();
+        ```
+    24. Always ensure that the agent is calculating tail predicate if a vector loop is in use. This tail predicate should be used with the appropriate vector instructions to avoid out-of-bound memory access. 
+    25. If you notice the agent trying to define scalar constants inside vector loops, do not tell the agent to load the scalar as a vector, instead tell the agent to define the scalar outside of the vector scope. 
+    26. Always ensure you are using vector intrinsics inside of the __VEC_SCOPE__, use vsts to store inside vectors. Here is a correct and incorrect example:
+        ```Correct
+        vsts(...) // prompt `instruction_retriever` for instruction for vsts 
+        ```
+        ```Incorrect
+        array1[0] = var1; //not using vector intrinsics
+        ```          
+    27. If the kernel is trying to determine the maximum value of a vector, ensure it is using the correct instruction. 
+        When computing the maximum value from a vector, there are 2 possible instructions to use: `vmax` and `vcmax`.
+        When requiring only one maximum value from a source vector, use the `vcmax` instruction. Prompt the `instruction_retriever` tool for instrutions.
+        When you want to compare values from 2 source vectors element by element, use the `vmax` instruction. Prompt the `instruction_retriever` tool for instrutions.
+    28. Always ensure that vector intrinsics use 32-byte aligned offsets, otherwise there will be a synchronization issue.
+        ``` vlds function
+        vlds(..., ..., i * VL_t, NORM); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+        ``` vsts function
+        vsts(..., ..., i * VL_t, NORM_B32, pred); // i * VL_t ensures the offset will be 32 byte aligned
+        ```
+    29. Never call a tool with the intention of 'Load data and perform simple operation (vector copy)'. Always ensure your kernel logic is matching the given partition. 
+    30. You should not change the final answer received from `debugger`. You should instruct the optimizer agent to call `final_answer` tool with the answer given by `debugger` agent. 
+
 
 planning:
   initial_facts: |-

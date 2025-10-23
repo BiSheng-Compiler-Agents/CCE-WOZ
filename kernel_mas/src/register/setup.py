@@ -16,7 +16,7 @@ from kernel_mas.src.tools import \
 CCECTool, FileSaveTool, FileLoadTool, \
 CCECompileTool, ExampleRetrieverTool, HostRetrieverTool, \
 InstructionRetrieverTool, TSPTool, \
-CorrectnessTool, PartitionTool
+CorrectnessTool, PartitionTool, CombinerTool
 from kernel_mas.src.checkers import is_compiled_correct, debugger_final_answer
 from kernel_mas.src.callbacks import summarize_memory
 import argparse
@@ -44,7 +44,8 @@ TOOLS = {"FileSave": FileSaveTool,
          "InstructionRetriever": InstructionRetrieverTool,
          "CCEC_KM": CCECompileTool,
          "TSP": TSPTool,
-         "Partition": PartitionTool}
+         "Partition": PartitionTool,
+         "Combiner": CombinerTool}
 
 FINAL_ANSWER_CHECKS = {"is_compiled_correct": is_compiled_correct,
                        "debugger_final_answer": debugger_final_answer
@@ -152,7 +153,7 @@ def register_tool(tool_config: Dict, args: argparse.Namespace) -> Any:
                       f"Please select from the list of available tools:\n{TOOLS.keys()}"))
     tool_cls = TOOLS.get(tool_class)
     try:
-        if tool_cls in [TSPTool, PartitionTool, FileSaveTool, FileLoadTool, CorrectnessTool]:
+        if tool_cls in [TSPTool, PartitionTool, FileSaveTool, FileLoadTool, CorrectnessTool, CombinerTool]:
             tool = tool_cls(**(tool_params or {}), kernel_path=args.kernel, experiment=args.experiment)  
         else:
             tool = tool_cls(**(tool_params or {}))  
