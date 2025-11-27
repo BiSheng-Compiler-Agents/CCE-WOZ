@@ -1,0 +1,266 @@
+import sys 
+sys.path.insert(0, '.')
+
+from typing import *
+from kernel_mas_langgraph.src.utils import get_logger
+from kernel_mas_langgraph.src.tools import BaseTool
+from kernel_mas_langgraph.src.agents import BaseAgent
+import argparse
+from functools import partial, wraps
+from kernel_mas_langgraph import PROMPT_PATH
+from langchain.agents import create_agent
+import os
+import yaml
+import textwrap
+import importlib
+import inspect
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
+from langgraph.store.base import IndexConfig
+from langchain.embeddings import init_embeddings
+
+logger = get_logger(__name__, enable_console=True)
+
+class ToolFactory:
+    def __init__(self):
+        self._tools = {}
+        self._register_tools()
+    
+    def _register_tools(self): 
+        discovered_tools = {}      
+        package_name = "kernel_mas_langgraph.src.tools"
+        try:
+            # Import the tools package
+            tools_modules = importlib.import_module(package_name)
+
+            if hasattr(tools_modules, '__all__'):
+                for tool_name in tools_modules.__all__:
+                    tool_class = getattr(tools_modules, tool_name, None)
+                    if tool_class is None:
+                        continue
+                    discovered_tools[tool_name] = tool_class
+                    print(f"Discovered tool from __all__: {tool_name}")   
+            else:
+                raise ImportError(f"'{package_name}' has no __all__ defined in its __init__.py")
+        except ImportError as e:
+            raise ImportError(e)
+        
+        self._tools.update(discovered_tools)
+    
+    def create_tool(self, tool_config: Dict[str, Any]):
+        tool_name = tool_config["name"]
+        params = tool_config.get("params", {})
+        available_tools = list(self._tools.keys())
+        available_tools_str = '\n'.join(available_tools)
+        if tool_name not in available_tools:
+            raise ValueError(f"Cannot find tool with name {tool_name}.\nAvailable tools are:\n{available_tools_str}\n")
+        tool_cls = self._tools[tool_name]
+        if issubclass(tool_cls, BaseTool):
+            return tool_cls(**params).tool_call
+        elif inspect.isclass(tool_cls):
+            return tool_cls(**params)
+        elif inspect.isfunction(tool_cls):
+            return partial(tool_cls, **params)
+        
+        return tool_cls
+    
+class ModelFactory:
+    def __init__(self):
+        self._models = {}
+        self._register_models()
+    
+    def _register_models(self): 
+        discovered_models = {}    
+        package_name = "kernel_mas_langgraph.src.models"   
+        try:
+            # Import the tools package
+            models_modules = importlib.import_module(package_name)
+
+            if hasattr(models_modules, '__all__'):
+                for model_name in models_modules.__all__:
+                    model_class = getattr(models_modules, model_name, None)
+                    if model_class is None:
+                        continue
+                    discovered_models[model_name] = model_class
+                    print(f"Discovered model from __all__: {model_name}")
+            else:
+                raise ImportError(f"'{package_name}' has no __all__ defined in its __init__.py")
+        except ImportError as e:
+            raise ImportError(e)
+        
+        self._models.update(discovered_models)
+    
+    def create_model(self, model_config: Dict[str, Any]):
+        model_name = model_config["name"]
+        params = model_config.get("params", {})
+        available_models = list(self._models.keys())
+        available_models_str = '\n'.join(available_models)
+        if model_name not in available_models:
+            raise ValueError(f"Cannot find model with name {model_name}.\nAvailable models are:\n{available_models_str}\n")
+        model_cls = self._models[model_name]
+        if inspect.isclass(model_cls):
+            return model_cls(**params)
+        elif inspect.isfunction(model_cls):
+            return partial(model_cls, **params)
+        
+        return model_cls
+    
+class MiddlewareFactory:
+    def __init__(self):
+        self._middlewares = {}
+        self._register_middlewares()
+    
+    def _register_middlewares(self): 
+        discovered_middlewares = {}       
+        package_name = "kernel_mas_langgraph.src.middlewares"   
+        try:
+            # Import the tools package
+            middlewares_modules = importlib.import_module("kernel_mas_langgraph.src.middlewares")
+
+            if hasattr(middlewares_modules, '__all__'):
+                for middleware_name in middlewares_modules.__all__:
+                    middleware_class = getattr(middlewares_modules, middleware_name, None)
+                    if middleware_class is None:
+                        continue
+                    discovered_middlewares[middleware_name] = middleware_class
+                    print(f"Discovered model from __all__: {middleware_name}")  
+            else:
+                raise ImportError(f"'{package_name}' has no __all__ defined in its __init__.py")
+        except ImportError as e:
+            raise ImportError(e)
+        
+        self._middlewares.update(discovered_middlewares)
+    
+    def create_middleware(self, middleware_config: Dict[str, Any]):
+        middleware_name = middleware_config["name"]
+        params = middleware_config.get("params", {})
+        available_middlewares = list(self._middlewares.keys())
+        available_middlewares_str = '\n'.join(available_middlewares)
+        if middleware_name not in available_middlewares:
+            raise ValueError(f"Cannot find middleware with name {middleware_name}.\nAvailable middlewares are:\n{available_middlewares_str}\n")
+        middleware_cls = self._middlewares[middleware_name]
+        if inspect.isclass(middleware_cls):
+            return middleware_cls(**params)
+        elif inspect.isfunction(middleware_cls):
+            return partial(middleware_cls, **params)
+        
+        return middleware_cls
+    
+class AgentFactory:
+    EMBED_MODELS = {
+        "all-MiniLM-L6-v2": {
+            "model": "sentence-transformers/all-MiniLM-L6-v2",
+            "provider": "huggingface"
+        }
+    }
+    def __init__(self):
+        self._agents = {}
+        self._register_agents()
+        self.tool_factory = ToolFactory()
+        self.model_factory = ModelFactory()
+        self.middleware_factory = MiddlewareFactory()
+
+    def _register_agents(self): 
+        discovered_agents = {}       
+        package_name = "kernel_mas_langgraph.src.agents"   
+        try:
+            # Import the tools package
+            agents_modules = importlib.import_module(package_name)
+
+            if hasattr(agents_modules, '__all__'):
+                for agent_name in agents_modules.__all__:
+                    agent_class = getattr(agents_modules, agent_name, None)
+                    if agent_class is None:
+                        continue
+                    discovered_agents[agent_name] = agent_class
+                    print(f"Discovered agent from __all__: {agent_name}")  
+            else:
+                raise ImportError(f"'{package_name}' has no __all__ defined in its __init__.py")
+        except ImportError as e:
+            raise ImportError(e)
+        
+        self._agents.update(discovered_agents)
+
+    def _register_checkpointer(self, checkpoint_config: str | bool | None = None):
+        """
+        - True enables persistent checkpointing for this subgraph. (used for subgraphs. for parents must pass the InMemorySaver)
+        - False disables checkpointing, even if the parent graph has a checkpointer.
+        - None inherits checkpointer from the parent graph.
+        """
+        if isinstance(checkpoint_config, str):
+            return InMemorySaver()
+
+        return checkpoint_config
+
+    def _register_store(self, store_config: Dict[str, Any] | None = None):
+        if store_config:
+            dim = store_config.get("dim", 1536)
+            embed_type = store_config.get("embed_type", "all-MiniLM-L6-v2")
+            if embed_type not in list(AgentFactory.EMBED_MODELS.keys()):
+                raise ValueError(f"Unspported embedding model type: {embed_type}!")
+            embed_metadata = AgentFactory.EMBED_MODELS[embed_type]
+            embed = init_embeddings(embed_metadata["model"], provider=embed_metadata["provider"])
+            fields = store_config.get("fields", None)
+            index = IndexConfig(dim=dim, embed=embed, fields=fields)
+            return InMemoryStore(index=index)
+
+        return None
+
+    def create_agent(self, mas_config: Dict[str, Any], args: argparse.Namespace):
+        agent_name = mas_config["name"]
+        agent_params = mas_config["params"]
+        logger.info(f'Registering agent {agent_name}...')
+
+        available_agents = list(self._agents.keys())
+        available_agents_str = '\n'.join(available_agents)
+        if agent_name not in available_agents:
+            raise ValueError(f"Cannot find agent with name {agent_name}.\nAvailable agents are:\n{available_agents_str}\n")
+        agent_cls = self._agents[agent_name]
+
+        # Create model
+        core_agent_model_config = agent_params.pop("model")
+        model = self.model_factory.create_model(core_agent_model_config)
+
+        # Create tools
+        tools = []
+        tools_configs = agent_params.pop("tools")
+        for tool_config in tools_configs:
+            tool_config['params'].update(**vars(args))
+            tools += [self.tool_factory.create_tool(tool_config)]
+
+        # Create managed agents as tools
+        managed_agent_configs = agent_params.pop("managed_agents")
+        for managed_agent_config in managed_agent_configs:
+            managed_agent, _, _ = self.create_agent(managed_agent_config, args)
+            tools += [managed_agent.agent_call]
+
+        # Register middlewares
+        middlewares = []
+        middlewares_configs = agent_params.pop("middlewares")
+        for middleware_config in middlewares_configs:
+            middleware_config['params'].update(**vars(args))
+            middlewares += [self.middleware_factory.create_middleware(middleware_config)]
+
+        # Register prompt
+        prompt_file_name = agent_params.pop("prompt")
+        with open(os.path.join(PROMPT_PATH, f'{prompt_file_name}.yaml'), 'r') as f:
+            prompts = yaml.safe_load(f)
+        user_prompt = prompts.pop("user_prompt", None)
+        system_prompt = prompts.pop("system_prompt", None)
+
+        # Register checkpointer
+        checkpointer_config = agent_params.pop("checkpointer", None)
+        checkpointer = self._register_checkpointer(checkpointer_config)
+
+        # Register store
+        store_config = agent_params.pop("store", None)
+        store = self._register_store(store_config)
+
+        agent = agent_cls(model=model, tools=tools, system_prompt=system_prompt, middleware=middlewares, checkpointer=checkpointer, store=store)
+
+        logger.info(f'Registering agent {agent_name} successfully completed.')
+        return agent, agent.agent, user_prompt
+
+
+if __name__ == "__main__":
+    tool_factory = AgentFactory()

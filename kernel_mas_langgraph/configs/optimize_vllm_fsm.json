@@ -1,0 +1,327 @@
+{
+    "globals": {
+        "cce_flags": {
+            "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+            "--cce-aicore-arch=dav-m300",
+            "-mllvm", "-cce-aicore-function-stack-size=16000",
+            "-mllvm", "-cce-aicore-fp-ceiling=2",
+            "-mllvm", "-cce-aicore-record-overflow=false",
+            "--cce-auto-sync",
+            "-mllvm", "-api-deps-filter"],
+            "includes": ["/usr/include/c++/12",
+            "/usr/include/x86_64-linux-gnu/c++/12"],
+            "custom_includes": ["scalar_cce_kernels/expf.cce",
+            "scalar_cce_kernels/exp2f.cce",
+            "scalar_cce_kernels/logf.cce"]
+        },
+        "gpp_flags": {
+            "compiler_flags": ["-O2"],
+            "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+            "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+            "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+            "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+            "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+        },
+        "model1": {
+            "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1", 
+            "openai_api_key": "EMPTY", 
+            "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/", 
+            "temperature": 0.7,
+            "max_tokens": 10000,
+            "top_p": 0.8,
+            "frequency_penalty": 1.05
+        },
+        "model2": {
+            "api_base": "http://ptlabcy01.huawei.com:3260/v1/chat/completions",
+            "max_completion_tokens": 3000,
+            "max_model_len": 32000,
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Main/"
+        },
+        "model3": {
+            "api_base": "http://ptlabcy01.huawei.com:3261/v1/chat/completions",
+            "max_completion_tokens": 3000,
+            "max_model_len": 32000,
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Vector/"
+        },
+        "tool_call_limit": 10,
+        "planning_interval": 10,
+        "partition": true,
+        "debug": true,
+        "suppress_notes": true,
+        "include_tool_calls": false,
+        "guided_json": false,
+        "kfold": 1
+    },
+    "name": "Manager",
+    "params": {
+        "model": {
+            "name": "ChatOpenAI",
+            "params": "{{ model1 }}"
+        },
+        "tools": [],
+        "middlewares": [
+            {
+                "name": "dynamic_system_prompt",
+                "params": {}
+            }
+        ],
+        "managed_agents": [
+            {
+                "name": "Translator",
+                "params": {
+                    "model": {
+                        "name": "ChatOpenAI",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCECTool",
+                            "params": { 
+                                "compiler_options" : "{{ cce_flags }}"
+                            }
+                        },
+                        {
+                            "name": "ExampleRetrieverTool",
+                            "params": { 
+                                "doc_paths": [
+                                    "translator_cce_kernels.jsonl"
+                                ],
+                                "split": false,
+                                "tool_call_limit": "{{ tool_call_limit }}",
+                                "topk": 1
+                            }
+                        },
+                        {                            
+                            "name": "InstructionRetrieverTool",
+                            "params": { 
+                                "tool_call_limit": "{{ tool_call_limit }}",
+                                "doc_path": "scalar_instructions.yaml"
+                            }
+                        }              
+                    ],
+                    "middlewares": [
+                        {
+                            "name": "dynamic_system_prompt",
+                            "params": {}
+                        }
+                    ],
+                    "managed_agents": [],
+                    "prompt": "optimize_fsm/translate",
+                    "checkpointer": null
+                }
+            },
+            {
+                "name": "MemoryTranslator",
+                "params": {
+                    "model": {
+                        "name": "ChatOpenAI",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCECTool",
+                            "params": { 
+                                "compiler_options" : "{{ cce_flags }}"
+                            }
+                        },
+                        {
+                            "name": "ExampleRetrieverTool",
+                            "params": { 
+                                "doc_paths": [
+                                    "translator_cce_kernels.jsonl"
+                                ],
+                                "split": false,
+                                "tool_call_limit": "{{ tool_call_limit }}",
+                                "topk": 1
+                            }
+                        },
+                        {                            
+                            "name": "InstructionRetrieverTool",
+                            "params": { 
+                                "tool_call_limit": "{{ tool_call_limit }}",
+                                "doc_path": "scalar_instructions.yaml"
+                            }
+                        }              
+                    ],
+                    "middlewares": [],
+                    "managed_agents": [],
+                    "prompt": "optimize_fsm/memory_translator"
+                }
+            },
+            {
+                "name": "OptimizerManager",
+                "params": {
+                    "model": {
+                        "name": "ChatOpenAI",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {
+                            "name": "CCECTool",
+                            "params": { 
+                                "compiler_options" : "{{ cce_flags }}"
+                            }
+                        },
+                        {
+                            "name": "PartitionTool",
+                            "params": { 
+                                "compiler_options": "{{ cce_flags }}",
+                                "cover_mode": "max",
+                                "kfold": "{{ kfold }}"
+                            }
+                        },
+                        {
+                            "name": "CombinerTool",
+                            "params": {}
+                        }   
+                    ],
+                    "middlewares": [],
+                    "managed_agents": [
+                        {
+                            "name": "Optimizer",
+                            "params": {
+                                "model": {
+                                    "name": "ChatOpenAI",
+                                    "params": "{{ model1 }}"
+                                },
+                                "tools": [
+                                    {
+                                        "name": "CCECTool",
+                                        "params": { 
+                                            "compiler_options": "{{ cce_flags }}"
+                                        }
+                                    },
+                                    {                            
+                                        "name": "ExampleRetrieverTool",
+                                        "params": { 
+                                            "doc_paths": [
+                                                "optimizer_cce_kernels.jsonl"
+                                            ],
+                                            "split": false,
+                                            "language": "cpp",
+                                            "retriever": "vector",
+                                            "tool_call_limit": "{{ tool_call_limit }}",
+                                            "chunk_size": 1000,
+                                            "chunk_overlap": 20,
+                                            "topk": 1
+                                        }
+                                    },
+                                    {                            
+                                        "name": "InstructionRetrieverTool",
+                                        "params": { 
+                                            "tool_call_limit": "{{ tool_call_limit }}",
+                                            "doc_path": "vector_instructions.yaml"
+                                        }
+                                    },
+                                    {                            
+                                        "name": "FileLoadTool",
+                                        "params": {}
+                                    }                 
+                                ],
+                                "middlewares": [],
+                                "managed_agents": [
+                                    {
+                                        "name": "Debugger",
+                                        "params": {
+                                            "model": {
+                                                "name": "ChatOpenAI",
+                                                "params": "{{ model1 }}"
+                                            },
+                                            "tools": [
+                                                {                            
+                                                    "name": "ExampleRetrieverTool",
+                                                    "params": { 
+                                                        "doc_paths": [
+                                                            "optimizer_cce_kernels.jsonl"
+                                                        ],
+                                                        "split": false,
+                                                        "language": "cpp",
+                                                        "retriever": "vector",
+                                                        "tool_call_limit":"{{ tool_call_limit }}",
+                                                        "chunk_size": 1000,
+                                                        "chunk_overlap": 20,
+                                                        "topk": 1
+                                                    }
+                                                },
+                                                {                            
+                                                    "name": "InstructionRetrieverTool",
+                                                    "params": { 
+                                                        "doc_path": "vector_instructions.yaml"
+                                                    }
+                                                },
+                                                {                            
+                                                    "name": "FileLoadTool",
+                                                    "params": {}
+                                                }   
+                                            ],
+                                            "middlewares": [],
+                                            "managed_agents": [
+                                                {
+                                                    "name": "Tester",
+                                                    "params": {
+                                                        "model": {
+                                                            "name": "ChatOpenAI",
+                                                            "params": "{{ model1 }}"
+                                                        },
+                                                        "tools": [
+                                                            {
+                                                                "name": "CorrectnessTool",
+                                                                "params": {
+                                                                    "cce_flags": "{{ cce_flags }}",
+                                                                    "gpp_flags": "{{ gpp_flags }}"
+                                                                }
+                                                            },
+                                                            {                            
+                                                                "name": "HostRetrieverTool",
+                                                                "params": { 
+                                                                    "doc_paths": [
+                                                                        "debugger_host_codes.jsonl"
+                                                                    ],
+                                                                    "split": false,
+                                                                    "language": "cpp",
+                                                                    "retriever": "vector",
+                                                                    "chunk_size": 1000,
+                                                                    "chunk_overlap": 20,
+                                                                    "tool_call_limit": 100,
+                                                                    "topk": 1
+                                                                }
+                                                            },
+                                                            {                            
+                                                                "name": "FileLoadTool",
+                                                                "params": {}
+                                                            }   
+                                                        ],
+                                                        "middlewares": [],
+                                                        "managed_agents": [],
+                                                        "prompt": "optimize_fsm/tester"
+                                                    }
+                                                }
+                                            ],
+                                            "prompt": "optimize_fsm/debugger"
+                                        }
+                                    }
+                                ],
+                                "prompt": "optimize_fsm/optimizer"
+                            }
+                        }
+                    ],
+                    "prompt": "optimize_fsm/optimizer_manager",
+                    "checkpointer": true
+                }
+            }
+        ],
+        "prompt": "optimize_fsm/manager",
+        "checkpointer": "default",
+        "store": {
+            "dim": 1536,
+            "embed_type": "all-MiniLM-L6-v2",
+            "fields": null
+        }
+  }
+}

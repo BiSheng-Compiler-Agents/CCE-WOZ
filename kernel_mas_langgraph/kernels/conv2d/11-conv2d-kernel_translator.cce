@@ -1,0 +1,46 @@
+extern "C" __global__ [aicore] void conv2d_kernel(__gm__ float* input_ptr, __gm__ float* weight_ptr, __gm__ float* output_ptr, uint64_t N, uint64_t C, uint64_t H, uint64_t W, uint64_t F, uint64_t KH, uint64_t KW, uint64_t OH, uint64_t OW, uint64_t BLOCK_H, uint64_t BLOCK_W){
+    uint64_t pid_n = block_idx / (F * ((OH + BLOCK_H - 1) / BLOCK_H) * ((OW + BLOCK_W - 1) / BLOCK_W));  // batch
+    uint64_t pid_f = (block_idx / (((OH + BLOCK_H - 1) / BLOCK_H) * ((OW + BLOCK_W - 1) / BLOCK_W))) % F;  // output channel (filter)
+    uint64_t pid_ohow = block_idx % (((OH + BLOCK_H - 1) / BLOCK_H) * ((OW + BLOCK_W - 1) / BLOCK_W));  // output row block
+    uint64_t pid_oh = pid_ohow / ((OW + BLOCK_W - 1) / BLOCK_W) * BLOCK_H;
+    uint64_t pid_ow = pid_ohow % ((OW + BLOCK_W - 1) / BLOCK_W) * BLOCK_W;
+
+    for(uint64_t i = 0; i < BLOCK_H; i++) {
+        uint64_t offs_h = i;
+        for(uint64_t j = 0; j < BLOCK_W; j++) {
+            uint64_t offs_w = j;
+
+            float acc = 0.0f;
+
+            for (uint64_t c = 0; c < C; c++) {
+                for (uint64_t kh = 0; kh < KH; kh++) {
+                    for (uint64_t kw = 0; kw < KW; kw++) {
+                        uint64_t ih = pid_oh + offs_h + kh;
+                        uint64_t iw = pid_ow + offs_w + kw;
+
+                        uint8_t mask_h = ih < H ? 1 : 0;
+                        uint8_t mask_w = iw < W ? 1 : 0;
+                        uint8_t mask = mask_h & mask_w;
+
+                        uint64_t input_idx = pid_n * C * H * W + c * H * W + ih * W + iw;
+                        float input_val = mask ? input_ptr[input_idx] : 0.0f;
+
+                        uint64_t weight_idx = pid_f * C * KH * KW + c * KH * KW + kh * KW + kw;
+                        float w = weight_ptr[weight_idx];
+
+                        acc += input_val * w;
+                    }
+                }
+            }
+
+            uint8_t oh_valid = pid_oh + offs_h < OH ? 1 : 0;
+            uint8_t ow_valid = pid_ow + offs_w < OW ? 1 : 0;
+            uint8_t valid_mask = oh_valid & ow_valid;
+
+            uint64_t out_idx = pid_n * F * OH * OW + pid_f * OH * OW + (pid_oh + offs_h) * OW + (pid_ow + offs_w);
+            if(valid_mask) {
+                output_ptr[out_idx] = acc;
+            }
+        }
+    }
+}

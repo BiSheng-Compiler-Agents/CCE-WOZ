@@ -1,0 +1,6 @@
+1- 32B aligned offsets in vsts and vlds
+2- 3rd argument in copy_* functions should always be 0. 
+3- ceiling of division by 32 in 5th argument in copy_* functions. Arguments must be in units of 32B
+4- non-overlapping UB memory offsets in get_imm()
+5- offset in vlds and vsts are in number of leements not bytes
+6- Correct EVENT_ID in set_flag and wait_flag. 

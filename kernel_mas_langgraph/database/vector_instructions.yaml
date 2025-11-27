@@ -1,0 +1,614 @@
+vlds: |-
+  Instruction Syntax:
+    - vlds(vector_##ST &dst, __ubuf__ LT *base + int32_t offset /* in unit of element */, 0, T dist)
+  Function Description:
+    - Vector aligned Load Instruction with offset from Shared Register.
+    - This instruction loads a vector data into the destination vector register dst
+  Parameter Description:
+    - dst (input type: vector_##ST &):
+      - Is the destination Vector Register name.
+      - Input has to be a valid vector type: s8, u8, s16, u16, s32, u32, u64, s64, f16, f32.
+    - base (input type: __ubuf__ LT *):
+      - Input has to be a valid vector type: s8, u8, s16, u16, s32, u32, u64, s64, f16, f32.
+    - base (input type: __ubuf__ LT *):
+      - Is the source Shared register name, holding the base source address. 
+    - offset (input type: must match the element type):
+      - Is the source shared Register name, holding the address offset in unit of Byte.
+      - Must match the element type, for example, float for a f32, v64 vector. 
+    - dist (input type: T):
+      - Is the 4-bit destination data distribution
+      - use NORM for 32 byte alignment
+  Working Example(s):
+    ```
+    __ubuf__ float* base_ptr = (__ubuf__ float*)get_imm(0); // base_ptr must be float* type to match f32 vector type
+    vector_f32 vreg;
+    
+    vlds(vector_reg, base_ptr, scalar, NORM); // third argument is specifically because base is float*
+    ```
+
+vsts: |-
+  Instruction Syntax:
+    - vsts(vector_##ST data, __ubuf__ LT base_ptr + int32_t offset /* in unit of element */, 0, T dist, vector_bool mask)
+  Function Description:
+    - Vector Store Instruction with offset from shared register.
+    - Base address must be stored in shared registers before __VEC_SCOPE__
+  Parameter Description
+    - data (input type: vector_##ST):
+      - Is the source Vector Register name
+      - input has to be a valid vector type: s8, u8, s16, u16, s32, u32, u64, s64, f16, f32.
+    - base_ptr (input type: __ubuf__ LT *):
+      - Is the source Shared register name, holding the base source address added to the offset
+    - offset (input type: must match the element type):
+      - scalar value that is added to base_ptr to get the final address
+      - type must match the element type, for example, uint32_t for a u32, v64 vector.
+    - T (input type: T):
+      - Is the 4-bit destination data distribution indicator (NORM_B8, NORM_B16, NORM_B32)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    Working Example(s):
+      ``` Example with a f32 vector 
+      __ubuf__ float* base_ptr = (__ubuf__ float*)get_imm(...);
+
+      __VEC_SCOPE__{
+      vector_f32 vector_reg;
+      vsts(vector_reg, base_ptr + offset, 0, NORM_B32, mask);
+      }
+      ```
+
+vsel: |-
+  Instruction Syntax:
+    - vsel(vector_##TYPE &dst, vector_##TYPE src0, vector_##TYPE src1, vector_bool mask)
+  Function Description:
+    - Vector Selection Instruction. 
+    - Perform element-wise Selection for every elements in src0 and src1, and write the result into dst.
+    - Select active elements from src0 and inactive elements in src1.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE):
+      - Is the source 1 Vector Register name.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+
+vbr: |-
+  Instruction Syntax;
+    - vbr(vector_##ST &dst, STYPE val) 
+  Function Description:
+    - The source value in val is broadcast to all active elements in the destination vector register dst.
+  Parameter Description:
+    - dst (input type: vector_##ST &):
+      - Is the data type, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - val (input type: STYPE):
+      - Is the source scalar value, it must match the data type of dst.  
+  Working Example(s):
+    - vbr(vector_u32 &dst, uint32_t val); // val must be uint32_t type
+    - vbr(vector_s8 &dst, int8_t val); // val must be uint8_t type
+
+vmuls: |- 
+    Instruction Syntax:
+    - vmuls(vector_##TYPE &dst, vector_##TYPE src0, STYPE scalar, vector_bool mask, T mode = MODE_UNKNOWN) 
+    Function Description:
+      - Perform element-wise multiplication for every active elements in src0 and a scalar value in scalar, and write the result into dst.
+    Parameter Description:
+      - dst (input type: vector_##TYPE &):
+        - Is the destination Vector Register name.
+        - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+      - src0 (input type: vector_##TYPE):
+        - Is the source Vector Register name.
+        - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+      - scalar (input type: STYPE):
+        - Is the source scalar value, it must match the data type of dst and src0.
+        - For example, float for a f32, v64 vector.
+      - mask (input type: vector_bool):
+        - Is the Predicate Register name.
+      - mode (input type: T):
+        - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+
+vadd: |-
+  Instruction Syntax:
+    - vadd(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_##TYPE2 src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Addition Instruction. 
+    - Perform element-wise maximum for every active elements in src0 and src1, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE2):
+      - Is the source 1 Vector Register name.
+      - ##TYPE2: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+  Working Example(s):
+    vector_f32 vreg_1, vreg_2, vreg_dst;
+    vadd(vreg_dst, vreg_1, vreg_2, mask, MODE_ZEROING); // all three vector registers must be vector_f32 type
+
+vadds: |-
+  Instruction Syntax:
+    - vadds(vector_##TYPE &dst, vector_##TYPE src0, STYPE scalar, vector_bool mask, T mode = MODE_UNKNOWN) 
+  Function Description:
+    - Perform element-wise addition for every active elements in src0 and a scalar value in scalar, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE):
+      - Is the source Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - scalar (input type: STYPE):
+      - Is the source scalar value, it must match the data type of dst and src0.
+      - For example, float for a f32, v64 vector.
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+
+vsub: |-
+  Instruction Syntax:
+    - vsub(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_##TYPE2 src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Subtraction Instruction. 
+    - Perform element-wise subtraction for every active elements in src0 and src1, and write the result into dst.
+    - dst = src0 - src1
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE2):
+      - Is the source 1 Vector Register name.
+      - ##TYPE2: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+  Working Example(s):
+    ```Vector-Vector Subtraction
+    vsub(vreg_dst, vreg_1, vreg_2, mask, MODE_ZEROING); // subtracts vreg_2 from vreg_1 and stores into vreg_dst, all three vector registers must be vector_f32 type
+    ```
+    ```Vector-Scalar Subtraction
+    extern "C" __global__ [aicore] void subtract_scalar_kernel(..., ..., __gm__ DT* __restrict__ max_val, ...) {   
+    __ubuf__ float* val = (__ubuf__ float*)get_imm(...);
+    copy_gm_to_ubuf(val, global_ptr, 0, 1, 1, 0, 0)
+
+    __VEC_SCOPE__{
+      vdup(arr1, val[0], pset_b32(PAT_ALL), MODE_ZEROING);
+      vsub(vreg_dst, vreg_1, arr1[0], mask, MODE_ZEROING); // subtracts arr1[0] value from vreg_1 and stores into vreg_dst, all three vector registers must be vector_f32 type
+    }
+    ```
+
+vdiv: |- 
+  Instruction Syntax:
+    - vdiv(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_##TYPE2 src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Division Instruction. 
+    - Perform element-wise division for every active elements in src0 and src1, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE2):
+      - Is the source 1 Vector Register name.
+      - ##TYPE2: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+  Working Examples:
+  ```
+  vector_f32 vreg_1, vreg_2, vreg_dst;
+  vdiv(vreg_dst, vreg_1, vreg_2, mask, MODE_ZEROING); // divides vreg_1 by vreg_2 and stores into vreg_dst, all three vector registers must be vector_f32 type
+  ```
+
+vexp: |- 
+  Instruction Syntax:
+    - vexp(vector_##DTYPE &dst, vector_##STYPE src, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Exponent Instruction. 
+    - Perform element-wise exponent for every active elements in src, and write the result into dst.
+    - dst = e^src
+  Parameter Description:
+    - dst (input type: vector_##DTYPE &):
+      - Is the destination Vector Register name.
+      - ##DTYPE: Is the type of vector register, it can be f16, f32.
+    - src (input type: vector_##STYPE):
+      - Is the source Vector Register name.
+      - ##STYPE: Is the type of vector register, it can be f16, f32.
+      - The type of src must be the same as dst (vector_f32, vector_f32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+
+vslide: |-
+  Instruction Syntax:
+    - vslide(vector_##TYPE &dst, vector_##TYPE src0, vector_##TYPE src1, int16_t slideAmount)
+  Function Description:
+    - Right slide a extraction window which is size of VL to get a destination vector on 2 source vectors src0 and src1.
+    - src0 is the lower address vector, and src1 is that index + 1
+    - src0 must be even-indexed
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE):
+      - Is the source 1 Vector Register name.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - slideAmount (input type: int16_t):
+      - Is the slide amount, it can only be [0, VL_t - 1]
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+ 
+vscatter: |- 
+  Instruction Syntax:
+    - vscatter(vector_##DATATYPE data, __ubuf__ STYPE *base, vector_##INDEXTYPE index, vector_bool mask)
+  Function Description:
+    - Vector Scatter Store Instruction. 
+    - Writes elements from a vector register to memory at addresses computed from a base pointer plus per-lane indicices, controlled by a predicate mask.
+  Parameter Description:
+    - data (input type: vector_##DATATYPE):
+      - Is the source Vector Register name.
+      - ##DATATYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - base (input type: __ubuf__ STYPE *):
+      - Is the source Shared register name, holding the base source address.
+      - possible data types are float, half, int32_t, int16_t, int8_t, uint32_t, uint16_t, uint8_t.
+      - STYPE must match the element type of data, for example, float for a f32, v64 vector.
+    - index (input type: vector_##INDEXTYPE):
+      - Is the source Vector Register name, holding the per-lane indices.
+      - ##INDEXTYPE: Is the type of vector register, it can only be u16 or u32
+      - The type of index must be compatible with datatype (u32 for f32 vector, u16 for f16 vector, etc.)
+    - mask (input type: vector_bool):
+      - ##DATATYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+
+vmax: |- 
+  Instruction Syntax:
+    - vmax(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_##TYPE2 src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Maximum Instruction. 
+    - Perform element-wise maximum for every active elements in src0 and src1, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE2):
+      - Is the source 1 Vector Register name.
+      - ##TYPE2: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+
+vln: |- 
+  Instruction Syntax:
+    - vln(vector_##DTYPE &dst, vector_##STYPE src, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Base-e logarithm Instruction. 
+    - Perform element-wise operation for every active elements in src, and write the result into dst.
+    - dst = ln(src)
+  Parameter Description:
+    - dst (input type: vector_##DTYPE &):
+      - Is the destination Vector Register name.
+      - ##DTYPE: Is the type of vector register, it can be f16, f32.
+    - src (input type: vector_##STYPE):
+      - Is the source Vector Register name.
+      - ##STYPE: Is the type of vector register, it can be f16, f32.
+      - The type of src must be the same as dst (vector_f32, vector_f32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+      - ##STYPE: Is the type of vector register, it can be f16, f32.
+      - The type of src must be the same as dst (vector_f32, vector_f32, etc.)
+
+vshl: |- 
+  Instruction Syntax:
+    - vshl(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_##TYPE2 src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Perform logic or arithmetic left shift for each active elements. 
+    - Per-lane logical shift on integer vectors. Each lane of src0 is shifted left by the corresponding amount from src1 if mask is true.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE2):
+      - Is the source 1 Vector Register name.
+      - ##TYPE2: Is the type of vector register, s8, s16, or s32 only. 
+      - The type of src1 must be compatible with src0 and dst (s8 for u8/s8 vector, s16 for u16/s16 vector, s32 for u32/s32 vector)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+
+vmov: |- 
+  Instruction Syntax:
+    - vmov(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, Tm mode) // predicated version
+    - vmov(vector_##TYPE &dst, vector_##TYPE src) // unpredicated version
+  Function Description:
+    - Move active elements in the source vector to the corresponding positions of the destination vector.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, f32, s64, or bf16.
+    - src (input type: vector_##TYPE):
+      - Is the source Vector Register name.
+      - The type of src must be the same as dst (vector_f32, vector_s32, etc.)
+  Parameter Description for **predicated version**:
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be empty or MODE_MERGING
+      - The type of src must be the same as dst (vector_f32, vector_s32, etc.)
+
+vmula: |- 
+  Instruction Syntax:
+    - vmula(vector_##TYPE &dst, vector_##TYPE src0, vector_##TYPE src1, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Multiply-and-addition Instruction. 
+    - Perform element-wise multiply-and-addition for every active elements in src0 and src1, and write the result into dst.
+    - dst = src0*src1 + dst
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - src1 (input type: vector_##TYPE):
+      - Is the source 1 Vector Register name.
+      - The type of src1 must be the same as dst and src0 (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING.
+
+copy_gm_to_ubuf: |-
+  Instruction Syntax:
+    - copy_gm_to_ubuf(__ubuf__ ATYPE *dst_addr, __gm__ ATYPE *scr_addr, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride)
+  Function Description:
+    - Transfers data from global memory (GM) to unified buffer (UB)
+    - This is the explicit form of the copy routine, with full control over stream ID, burst length, and stride between successive efforts.
+  Parameter Description:
+    - dst_addr (input type: __ubuf__ ATYPE *): 
+      - Is the destination address.
+    - scr_addr (input type: __gm__ ATYPE *):
+      - Is the source address in global memory.
+    - sid (input type: uint8_t):
+      - Is the stream ID, range from 0 to 7, set to 0 for simple copies
+    - nBurst (input type: uint16_t):
+      - Is the number of rows/segments to copy (1 for linear copies).
+    - lenBurst (input type: uint16_t):
+      - Is the length of each burst in 32-byte units, so for bytes total use (size + 31) /32 to be safe if size isn't a multiple of 32. 
+    - srcStride (input type: uint16_t):
+      - Is the stride between successive bursts in the source. For contiguous linear copies, use 0.
+    - dstStride (input type: uint16_t):
+      - Is the stride between successive bursts in the destination. For contiguous linear copies, use 0.
+  Working Example*(s):
+    ```
+    __ubuf__ float* data_in  = (__ubuf__ float*)get_imm(0);
+
+    copy_gm_to_ubuf(data_in, input_ptr + row_idx * n_cols, 0, 1, (num_elements * sizeof(float) + 31) / 32, 0, 0); 
+    ```
+
+copy_ubuf_to_gm: |-
+ Instruction Syntax:
+    - copy_ubuf_to_gm(__gm__ ATYPE *dst_addr, __ubuf__ ATYPE *scr_addr, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride) 
+  Function Description:
+    - Transfers data from unified buffer (UB) to global memory (GM)
+    - This is the explicit form of the copy routine, with full control over stream ID, burst length, and stride between successive efforts.
+  Parameter Description:
+    - dst_addr (input type: __gm__ ATYPE *): 
+      - Is the destination address. You should use the global memory address passed into the kernel indicated for output.
+    - scr_addr (input type: __ubuf__ ATYPE *):
+      - Is the source address in global memory, has to be __ubuf__ void* type
+    - sid (input type: uint8_t):
+      - Is the stream ID, range from 0 to 7, set to 0 for simple copies
+    - nBurst (input type: uint16_t):
+      - Is the number of rows/segments to copy (1 for linear copies).
+    - lenBurst (input type: uint16_t):
+      - Is the length of each burst in 32-byte units, so for bytes total use (size + 31) /32 to be safe if size isn't a multiple of 32. 
+    - srcStride (input type: uint16_t):
+      - Is the stride between successive bursts in the source. For contiguous linear copies, use 0.
+    - dstStride (input type: uint16_t):
+      - Is the stride between successive bursts in the destination. For contiguous linear copies, use 0.
+  Working Example(s):
+  ```
+  extern "C" __global__ [aicore] void add_kernel(__gm__ float* iput_ptr, __gm__ float* output_ptr,...) {
+  
+  //end of kernel
+  copy_ubuf_to_gm(output_ptr + block_start, src, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0); // copies to the global float, do not attempt to cast global memory pointer to unified buffer pointer.
+  }
+  ```
+
+plt_b32: |-
+  Instruction Syntax (only 2 arguments):
+    - plt_b32(uint32_t &scalar, T post)
+  Function Description:
+    - Produces a lane-wise predicate mask which each bit is
+    - This should be used to the last vector load/compute/store so only valid lanes act
+  Parameter Description:
+    - scalar (input type: uint32_t &):
+      - Is the scalar variable to be compared with T post.
+      - Needs to be uint32_t type and has to be a locator value.
+    - post (input type: T):
+      - The last argument can only be 'POST_UPDATE'
+  Working Example(s):
+    Correct: 
+    ```
+    uint32_t pred = locator + VL_t - 1; // pred is a locator value of type uint32_t
+  
+    plt_b32(pred, POST_UPDATE); // "predicate less than on 32b lanes", pred is a locator value of type uint32_t
+    ```
+    Wrong:
+    ```
+    uint64_t locator = ...; // locator is uint64_t type
+    plt_b32(locator + VL_t - 1, POST_UPDATE); // Error! locator + VL_t - 1 is not a variable of type uint32_t
+    ```
+
+pset_b32: |-
+  Instruction Syntax:
+    - pset_b32(T dist)
+  Function Description:
+    - Set specific pattern to the destination prediate register for b32 element data type.
+    - This function should only be used when you've checked that the whole vector is inside the bounds and you can safely operate on all lanes.
+    - Returns a vector_bool predicate register with the specified pattern.
+  Parameter Description:
+    - T dist:
+      - Is the pattern to be set to the destination predicate register.
+      - The following are the available patterns:
+        - PAT_ALL (default): all elements are set to true
+        - PAT_VL1: The lowest element
+        - PAT_VL2: The lowest 2 elements
+        - PAT_VL3: The lowest 3 elements
+        - PAT_VL4: The lowest 4 elements
+        - PAT_VL6: The lowest 6 elements
+        - PAT_VL8: The lowest 8 elements
+        - PAT_VL16: The lowest 16 elements
+        - PAT_VL32: The lowest 32 elements
+        - PAT_VL64: The lowest 64 elements
+        - PAT_VL128: The lowest 128 elements
+        - PAT_M3: multiples of 3
+        - PAT_M4: multiples of 4
+        - PAT_H: the lowest half elements
+        - PAT_Q: the lowest quarter elements
+        - PAT_ALLF: all elements are set to false
+  Working Example(s):
+    ```
+    vector_bool preg_all = pset_b32(PAT_ALL); // predicate set on current vector lane which has b32 element type, all elements are set to true
+    ```
+
+vdup: |-
+  Instruction Syntax:
+    - vdup(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, T1 POS, T2 mode)
+  Function Description:
+    - Duplicate one single value in the chosen (highest or lowest) element position of source vector register to all active element in the destination Vector Register.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src (input type: vector_##TYPE):
+      - Is the source vector register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - mask (input type: vector_bool):
+      - Is the Predicate Register Name.
+    - POS (input type: T1):
+      - Is the position indicator, it can only be "POS_LOWEST" or "POS_HIGHEST"
+    - mode (input type: T2):
+      - Is the Predication Mode indicator, it can only be "MODE_MERGING" or "MODE_ZEROING"
+  Working Example(s):
+    ```
+    vdup(dst, src, preg_all, POS_LOWEST, MODE_ZEROING); // duplicate lowest element in src to all active lanes in dst, zeroing all active lanes according to preg_all
+    ```
+    ``` Duplicating entire lane with one value
+    vdup(dst, src[0], preg_all, POS_LOWEST, MODE_ZEROING);    
+    ```
+
+vcmax: |-
+  Instruction Syntax:
+  - vcmax(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Compute Maximum Instruction. 
+    - Perform compute maximum for every active elements in src, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32
+    - src (input type: vector_##TYPE):
+      - Is the source Vector Register name.
+      - The type of src must be the same as dst (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING 
+      - The default value is MODE_UNKNOWN, don't have to pass in this argument if not needed.
+  Working Example(s):
+    - vcmax(vreg_dst, vreg_src, mask, MODE_ZEROING); // both vreg_dst and vreg_src must be vector_f32 type, this function will compute the maximum value in vreg_src and write to all active lanes in vreg_dst, zeroing all inactive lanes according to mask
+
+vcadd: |-
+  Instruction Syntax:
+  - vcadd(vector_##TYPE_DST &dst, vector_##TYPE_SRC src, vector_bool mask, T mode = MODE_UNKNOWN)
+  Function Description:
+    - Vector Compute Addition Instruction. 
+    - Perform compute addition for every active elements in src, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32
+    - src (input type: vector_##TYPE):
+      - Is the source Vector Register name.
+      - The type of src must be the compatible with dst:
+        - v64, f32 dst -> v64, f32 src
+        - v128, f16 dst -> v128, f16 src
+        - v64, u32 dst -> v64, u32 src
+        - v64 u32 dst -> v128, u16 src
+        - v128, u16 dst -> v256, u8 src
+        - v64, s32 dst -> v64, s32 src
+        - v64 s32 dst -> v128, s16 src
+        - v128, s16 dst -> v256, s8 src
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+    - mode (input type: T):
+      - Is the comparison mode, it can be MODE_UNKNOWN, MODE_ZEROING, or MODE_MERGING 
+      - The default value is MODE_UNKNOWN.
+  Working Example(s):
+    - vcadd(vreg_dst, vreg_src, mask, MODE_ZEROING); // both vreg_dst and vreg_src must be vector_f32 type, this function will compute the addition value in vreg_src and write to all active lanes in vreg_dst, zeroing all inactive lanes according to mask
+
+vdups: |-
+  Instruction Syntax:
+    - vdups(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
+  Function Description:
+    - Duplicate one single value in the chosen (highest or lowest) element position of source vector register to all active element in the destination Vector Register.
+  Parameter Description:
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src (input type: STYPE):
+      - Is the source scalar register name.
+      - STYPE: Is the type of scalar, must match the type of vector. Options include: uint8_t, int8_t, uint16_t, int16_t, half, uint32_t, int32_t, float.
+    - mask (input type: vector_bool):
+      - Is the Predicate Register Name.
+    - mode:
+      - Is the Predication Mode indicator, it can only be "MODE_MERGING" or "MODE_ZEROING"
+  Working Example(s):
+    ``` Template
+    vdups(dst, scalar, preg_all, MODE_ZEROING); // duplicate scalar to all active elements in dst, zeroing all active lanes according to preg_all
+    ``` 
+    ``` Example with f32, v64 vectors:
+    //pretend preg is defined
+
+    float scalar_val;
+
+    __VEC_SCOPE__ {
+      vector_f32 vreg;
+      vdups(vreg, scalar_val, preg, MODE_ZEROING); // duplicate scalar_val to all active elements in vreg, zeroing all active lanes according to preg
+    }
+    ```

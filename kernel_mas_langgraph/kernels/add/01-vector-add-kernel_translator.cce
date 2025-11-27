@@ -1,0 +1,12 @@
+extern "C" __global__ [aicore] void add_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, __gm__ float* output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE){
+    uint64_t pid = block_idx;
+    uint64_t block_start = pid * BLOCK_SIZE;
+    for(uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        uint64_t offset = block_start + i;
+        if (offset < n_elements) {
+            float x = x_ptr[offset];
+            float y = y_ptr[offset];
+            output_ptr[offset] = x + y;
+        }
+    }
+}

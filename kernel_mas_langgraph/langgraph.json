@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "agent": "./flow/run_kernel_mas.py:agent"
+  },
+  "env": ".env"
+}

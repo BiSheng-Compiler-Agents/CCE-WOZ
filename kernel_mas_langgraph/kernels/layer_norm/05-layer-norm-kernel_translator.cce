@@ -1,0 +1,100 @@
+#define MAX_BLOCK_SIZE 256
+extern "C" __global__ [aicore] void layer_norm_fwd_fused(
+    __gm__ float* X,  // pointer to the input
+    __gm__ float* Y,  // pointer to the output
+    __gm__ float* W,  // pointer to the weights
+    __gm__ float* B,  // pointer to the biases
+    __gm__ float* Mean,  // pointer to the mean
+    __gm__ float* Rstd,  // pointer to the 1/std
+    uint64_t stride,  // how much to increase the pointer when moving by 1 row
+    uint64_t N,  // number of columns in X
+    float eps,  // epsilon to avoid division by zero
+    uint64_t BLOCK_SIZE
+) {
+    // Map the program id to the row of X and Y it should compute.
+    uint64_t row = block_idx;
+    Y += row * stride;
+    X += row * stride;
+    // Compute mean
+    float _mean[MAX_BLOCK_SIZE];
+    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        _mean[i] = 0.0f;
+    }
+    for (uint64_t off = 0; off < N; off += BLOCK_SIZE) {
+        uint64_t cols[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            cols[i] = off + i;
+        }
+        float a[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            a[i] = (cols[i] < N) ? X[cols[i]] : 0.0f;
+        }
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            _mean[i] += a[i];
+        }
+    }
+    float mean = 0;
+    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        mean += _mean[i];
+    }
+    mean /= N;
+    // Compute variance
+    float var = 0;
+    float _var[MAX_BLOCK_SIZE];
+    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        _var[i] = 0.0f;
+    }
+    for (uint64_t off = 0; off < N; off += BLOCK_SIZE) {
+        uint64_t cols[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            cols[i] = off + i;
+        }
+        float x[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            x[i] = (cols[i] < N) ? X[cols[i]] : 0.0f;
+        }
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            x[i] = (cols[i] < N) ? (x[i] - mean) : 0.0f;
+        }
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            _var[i] += x[i] * x[i];
+        }
+    }
+    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        var += _var[i];
+    }
+    var /= N;
+    float rstd = 1.0f / sqrtf(var + eps);
+    // Write mean / rstd
+    Mean[row] = mean;
+    Rstd[row] = rstd;
+    // Normalize and apply linear transformation
+    for (uint64_t off = 0; off < N; off += BLOCK_SIZE) {
+        uint64_t cols[MAX_BLOCK_SIZE];
+        bool mask[MAX_BLOCK_SIZE];
+        float w[MAX_BLOCK_SIZE];
+        float b[MAX_BLOCK_SIZE];
+        float x[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            cols[i] = off + i;
+            mask[i] = cols[i] < N;
+            w[i] = mask[i] ? W[cols[i]] : 0.0f;
+            b[i] = mask[i] ? B[cols[i]] : 0.0f;
+            x[i] = (mask[i]) ? X[cols[i]] : 0.0f;
+        }
+        float x_hat[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            x_hat[i] = (x[i] - mean) * rstd;
+        }
+        float y[MAX_BLOCK_SIZE];
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            y[i] = x_hat[i] * w[i] + b[i];
+        }
+        // Write output
+        for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+            if (mask[i]) {
+                Y[cols[i]] = y[i];
+            }
+        }
+    }
+}

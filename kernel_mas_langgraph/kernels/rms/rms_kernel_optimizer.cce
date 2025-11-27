@@ -1,0 +1,119 @@
+#ifndef EPSILON
+#define EPSILON 1e-5
+#endif
+
+#ifndef LASTDIM
+#define LASTDIM 288
+#endif
+
+#ifndef DT
+#define DT float
+#endif
+
+#ifndef DVT
+#define DVT vector_f32
+#endif
+
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
+
+#define UBSIZE (256*1024)
+#define ALWAYSINLINE __attribute__((always_inline))
+
+template<typename T, typename VT, uint16_t VL_t, uint16_t LASTDIMSIZE>
+ALWAYSINLINE inline [aicore] void V300_rmsnorm_impl_generic(
+  __ubuf__ T* __restrict__ input,
+  __ubuf__ T* __restrict__ weight,
+  __ubuf__ T* __restrict__ output
+){
+    T lastdim_r = (T)(1.0f/LASTDIMSIZE);
+    __ubuf__ T* in = input;
+    __ubuf__ T* wt = weight;
+    __ubuf__ T* out = output;
+
+    constexpr uint16_t inner_loopcount = (LASTDIMSIZE+VL_t-1)/VL_t;
+    __VEC_SCOPE__{
+        vector_bool preg_1   = pset_b32(PAT_VL1);
+        vector_bool preg_all = pset_b32(PAT_ALL);
+        
+        VT vreg_sum;
+        vbr(vreg_sum, 0.0);
+        uint32_t sreg_inner_base = LASTDIMSIZE;
+
+        for (uint16_t j = 0; j < inner_loopcount; ++j)
+        {
+            vector_bool preg;
+            VT vreg_x;
+            VT vreg_xq;
+            preg = plt_b32(sreg_inner_base, POST_UPDATE);
+            vlds(vreg_x, input, j*VL_t, NORM);
+            vmul(vreg_xq, vreg_x, vreg_x, preg, MODE_ZEROING);
+            vadd(vreg_sum, vreg_sum, vreg_xq, preg_all, MODE_ZEROING);
+        }
+      
+        vcadd(vreg_sum, vreg_sum, preg_all, MODE_ZEROING);
+        VT vreg_mean;
+        VT vreg_mean2;
+        VT vreg_rms;
+        VT vreg_rms_full;
+        vmuls(vreg_mean, vreg_sum, lastdim_r, preg_1, MODE_ZEROING); // multiply by 1/lastdim
+        vadds(vreg_mean2, vreg_mean, EPSILON, preg_1, MODE_ZEROING);
+        vsqrt(vreg_rms, vreg_mean2, preg_1, MODE_ZEROING);
+        vdup(vreg_rms_full, vreg_rms, preg_all, POS_LOWEST, MODE_ZEROING);
+        sreg_inner_base = LASTDIMSIZE;
+      
+        for (uint16_t j = 0; j < inner_loopcount; ++j)
+        {
+            vector_bool preg;
+            VT vreg_x;
+            VT vreg_norm;
+            VT vreg_wt;
+            preg = plt_b32(sreg_inner_base, POST_UPDATE);
+            
+            vlds(vreg_x, input, j*VL_t, NORM);
+            vlds(vreg_wt, weight, j*VL_t, NORM);
+            vdiv(vreg_norm, vreg_x, vreg_rms_full, preg, MODE_ZEROING);
+            vmul(vreg_norm, vreg_norm, vreg_wt, preg, MODE_ZEROING);
+            vsts(vreg_norm, output, j*VL_t, NORM_B32, preg);
+        }
+    }
+}
+
+
+template<typename T, typename VT, uint16_t VL_t, uint32_t LASTDIMSIZE>
+ALWAYSINLINE [aicore] void V300_rmsnorm_kernel_impl(
+  __gm__ T* __restrict__ input,
+  __gm__ T* __restrict__ weight,
+  __gm__ T* __restrict__ result
+) {
+    set_atomic_none();
+    __ubuf__ T* data_in  = (__ubuf__  T *)get_imm(0);
+    __ubuf__ T* data_wt  = (__ubuf__  T *)get_imm(LASTDIMSIZE * sizeof(T));
+    __ubuf__ T* data_out = (__ubuf__  T *)get_imm(2 * LASTDIMSIZE * sizeof(T));
+
+    copy_gm_to_ubuf(data_in, input, 0, 1, (LASTDIMSIZE * sizeof(T))/32, 0, 0);
+    copy_gm_to_ubuf(data_wt, weight, 0, 1, (LASTDIMSIZE * sizeof(T))/32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    V300_rmsnorm_impl_generic<T,VT,VL_T,LASTDIMSIZE>(data_in, data_wt, data_out);
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    copy_ubuf_to_gm(result, data_out, 0, 1, (LASTDIMSIZE * sizeof(T))/32, 0, 0);
+    
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+
+}
+
+extern "C" __global__ [aicore] void V300_rmsnorm_kernel0(
+  __gm__ DT* __restrict__ input,
+  __gm__ DT* __restrict__ weight,
+  __gm__ DT* __restrict__ result
+) {
+  V300_rmsnorm_kernel_impl<DT, DVT, VL_T, LASTDIM>(input, weight, result);
+}
