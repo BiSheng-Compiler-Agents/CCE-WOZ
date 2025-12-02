@@ -1,4 +1,5 @@
 import os
+import asyncio
 
 cwd = os.getcwd()
 head, tail = os.path.split(cwd)
@@ -7,10 +8,11 @@ assert tail == "t-llm-compiler", "Please run the tool from t-llm-compiler direct
 import sys
 sys.path.insert(0, '.')
 
-from kernel_mas_langgraph.src.utils import set_logger, check_env, check_config, get_logger, read_kernel
+from kernel_mas_langgraph.src.utils import set_logger, check_env, check_config, get_logger, read_kernel, AgentLogger, LogLevel
 from kernel_mas_langgraph.src.register import AgentFactory
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.runnables import RunnableConfig
+from langchain.messages import AIMessage
 from argparse import ArgumentParser
 import json
 from phoenix.otel import register
@@ -19,6 +21,7 @@ import logging
 from jinja2 import Template
 from pathlib import Path
 import uuid
+from langmem import create_manage_memory_tool, create_search_memory_tool, create_prompt_optimizer
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -26,6 +29,7 @@ def main(args):
     # Configure root logger 
     kernel_dir = os.path.dirname(args.kernel_path)
     set_logger(dirname=os.path.join(args.experiment, kernel_dir), name='log', level=logging.INFO)
+    agent_logger = AgentLogger()
 
     # Check enironment variables
     check_env()
@@ -69,15 +73,36 @@ def main(args):
     logger.info('Running agent...')   
     config: RunnableConfig = {"configurable": {"thread_id": str(uuid.uuid4())}}
     # If the subagents don't call any tools the run is terminated.
+    # Any channel in agent states need to get a value in runtime or they won't exist.
+    # Only channels in input_schema of agents will be updated in runtime and nothing else. Even if we provide them!
+    agent_logger.log_task(user_prompt, title=agent.name)
     for namespace, step in agent.stream(  
         {"messages": {"role": "user", "content": user_prompt}},
         config,
+        context={"agent": agent.name},
         subgraphs=True,
-        stream="values"
         ):
         for update in step.values():
-            for message in update.get("messages", []):
-                message.pretty_print()
+            if update:
+                for message in update.get("messages", []):
+                    if message.type == "ai":
+                        usage_metadata = message.usage_metadata
+                        agent_logger.log_ai_messages(
+                            message.pretty_repr(),
+                            usage_metadata,
+                            level=LogLevel.INFO,
+                        )
+                    elif message.type == "tool":
+                        agent_logger.log_tool_messages(
+                            message.pretty_repr(),
+                            level=LogLevel.INFO,
+                        )
+                    # else:
+                    #     agent_logger.log(
+                    #         message.pretty_repr(),
+                    #         level=LogLevel.INFO,
+                    #     )
+
     logger.info('Running agent successfully completed.')   
 
 if __name__ == "__main__":

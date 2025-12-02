@@ -1,0 +1,80 @@
+from typing import Callable
+from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.tools import tool
+from jinja2 import StrictUndefined, Template
+import os
+from kernel_mas_langgraph import PROMPT_PATH
+import yaml
+from typing import Any
+
+from langchain.agents.middleware.types import (
+    AgentMiddleware,
+    AgentState,
+    ModelCallResult,
+    ModelRequest,
+    ModelResponse,
+    OmitFromInput,
+)
+from langchain.tools import InjectedToolCallId
+
+class Planning(AgentMiddleware):
+    """Middleware that enables planning in agents
+
+    """
+
+    def __init__(
+        self,
+        *,
+        planning_interval: int = None,
+        prompt_file: str = None,
+        **kwargs
+    ) -> None:
+        super().__init__()
+
+        assert prompt_file, ValueError("prompt_file cannot be None!")
+
+        with open(os.path.join(PROMPT_PATH, f'{prompt_file}.yaml'), 'r') as f:
+            self.prompt_templates = yaml.safe_load(f)
+
+        self.planning_interval = planning_interval
+
+    def _populate_template(self, template: str, variables: dict[str, Any]) -> str:
+        compiled_template = Template(template, undefined=StrictUndefined)
+        try:
+            return compiled_template.render(**variables)
+        except Exception as e:
+            raise Exception(f"Error during jinja template rendering: {type(e).__name__}: {e}")
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelCallResult:
+        if self.planning_interval:
+            step = request.state.get("step", 0)
+            if step == 0:
+                task = request.messages[0].content
+                initial_plan_message = self._populate_template(self.prompt_templates["planning"]["initial_plan"],
+                                                               {"task": task, "tools": request.tools})
+                planning_message = [HumanMessage(
+                    content=initial_plan_message
+                )]
+
+                return handler(request.override(system_message=None, messages=planning_message, tools=None))
+        
+            elif step % self.planning_interval == 0:
+                task = request.messages[0].content
+                update_plan_pre_messages = self._populate_template(self.prompt_templates["planning"]["update_plan_pre_messages"], {"task": task})
+                update_plan_post_messages = self._populate_template(self.prompt_templates["planning"]["update_plan_post_messages"],
+                                                                    {"task": task, "tools": request.tools})
+                system_message = SystemMessage(
+                    content=update_plan_pre_messages
+                )
+                messages = request.messages[1:]
+                messages += [HumanMessage(
+                    content=update_plan_post_messages
+                )]
+
+                return handler(request.override(system_message=system_message, messages=messages, tools=None))
+        
+        return handler(request)

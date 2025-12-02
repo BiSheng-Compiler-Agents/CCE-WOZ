@@ -48,13 +48,13 @@ class ToolFactory:
         self._tools.update(discovered_tools)
     
     def create_tool(self, tool_config: Dict[str, Any]):
-        tool_name = tool_config["name"]
+        tool_class = tool_config["class"]
         params = tool_config.get("params", {})
         available_tools = list(self._tools.keys())
         available_tools_str = '\n'.join(available_tools)
-        if tool_name not in available_tools:
-            raise ValueError(f"Cannot find tool with name {tool_name}.\nAvailable tools are:\n{available_tools_str}\n")
-        tool_cls = self._tools[tool_name]
+        if tool_class not in available_tools:
+            raise ValueError(f"Cannot find tool with name {tool_class}.\nAvailable tools are:\n{available_tools_str}\n")
+        tool_cls = self._tools[tool_class]
         if issubclass(tool_cls, BaseTool):
             return tool_cls(**params).tool_call
         elif inspect.isclass(tool_cls):
@@ -92,12 +92,14 @@ class ModelFactory:
     
     def create_model(self, model_config: Dict[str, Any]):
         model_name = model_config["name"]
+        model_class = model_config["class"]
         params = model_config.get("params", {})
+        params.update({"name": model_name})
         available_models = list(self._models.keys())
         available_models_str = '\n'.join(available_models)
-        if model_name not in available_models:
-            raise ValueError(f"Cannot find model with name {model_name}.\nAvailable models are:\n{available_models_str}\n")
-        model_cls = self._models[model_name]
+        if model_class not in available_models:
+            raise ValueError(f"Cannot find model with name {model_class}.\nAvailable models are:\n{available_models_str}\n")
+        model_cls = self._models[model_class]
         if inspect.isclass(model_cls):
             return model_cls(**params)
         elif inspect.isfunction(model_cls):
@@ -115,7 +117,7 @@ class MiddlewareFactory:
         package_name = "kernel_mas_langgraph.src.middlewares"   
         try:
             # Import the tools package
-            middlewares_modules = importlib.import_module("kernel_mas_langgraph.src.middlewares")
+            middlewares_modules = importlib.import_module(package_name)
 
             if hasattr(middlewares_modules, '__all__'):
                 for middleware_name in middlewares_modules.__all__:
@@ -132,19 +134,61 @@ class MiddlewareFactory:
         self._middlewares.update(discovered_middlewares)
     
     def create_middleware(self, middleware_config: Dict[str, Any]):
-        middleware_name = middleware_config["name"]
+        middleware_class = middleware_config["class"]
         params = middleware_config.get("params", {})
         available_middlewares = list(self._middlewares.keys())
         available_middlewares_str = '\n'.join(available_middlewares)
-        if middleware_name not in available_middlewares:
-            raise ValueError(f"Cannot find middleware with name {middleware_name}.\nAvailable middlewares are:\n{available_middlewares_str}\n")
-        middleware_cls = self._middlewares[middleware_name]
+        if middleware_class not in available_middlewares:
+            raise ValueError(f"Cannot find middleware with name {middleware_class}.\nAvailable middlewares are:\n{available_middlewares_str}\n")
+        middleware_cls = self._middlewares[middleware_class]
         if inspect.isclass(middleware_cls):
             return middleware_cls(**params)
         elif inspect.isfunction(middleware_cls):
             return partial(middleware_cls, **params)
         
         return middleware_cls
+    
+
+class StateFactory:
+    def __init__(self):
+        self._states= {}
+        self._register_states()
+    
+    def _register_states(self): 
+        discovered_states = {}       
+        package_name = "kernel_mas_langgraph.src.states"   
+        try:
+            # Import the tools package
+            states_modules = importlib.import_module(package_name)
+
+            if hasattr(states_modules, '__all__'):
+                for state_name in states_modules.__all__:
+                    state_class = getattr(states_modules, state_name, None)
+                    if state_class is None:
+                        continue
+                    discovered_states[state_name] = state_class
+                    print(f"Discovered model from __all__: {state_name}")  
+            else:
+                raise ImportError(f"'{package_name}' has no __all__ defined in its __init__.py")
+        except ImportError as e:
+            raise ImportError(e)
+        
+        self._states.update(discovered_states)
+    
+    def create_state(self, state_class: str, context: bool):
+        if state_class:
+            available_states = list(self._states.keys())
+            available_states_str = '\n'.join(available_states)
+            if state_class not in available_states:
+                raise ValueError(f"Cannot find state schema with name {state_class}.\nAvailable state schemas are:\n{available_states_str}\n")
+            state_cls = self._states[state_class]
+
+            return state_cls
+        
+        if context:
+            return None
+        
+        return self._states["AgentState"]
     
 class AgentFactory:
     EMBED_MODELS = {
@@ -159,6 +203,7 @@ class AgentFactory:
         self.tool_factory = ToolFactory()
         self.model_factory = ModelFactory()
         self.middleware_factory = MiddlewareFactory()
+        self.state_factory = StateFactory()
 
     def _register_agents(self): 
         discovered_agents = {}       
@@ -208,14 +253,15 @@ class AgentFactory:
 
     def create_agent(self, mas_config: Dict[str, Any], args: argparse.Namespace):
         agent_name = mas_config["name"]
+        agent_class = mas_config["class"]
         agent_params = mas_config["params"]
         logger.info(f'Registering agent {agent_name}...')
 
         available_agents = list(self._agents.keys())
         available_agents_str = '\n'.join(available_agents)
-        if agent_name not in available_agents:
-            raise ValueError(f"Cannot find agent with name {agent_name}.\nAvailable agents are:\n{available_agents_str}\n")
-        agent_cls = self._agents[agent_name]
+        if agent_class not in available_agents:
+            raise ValueError(f"Cannot find agent with class {agent_class}.\nAvailable agents are:\n{available_agents_str}\n")
+        agent_cls = self._agents[agent_class]
 
         # Create model
         core_agent_model_config = agent_params.pop("model")
@@ -256,7 +302,18 @@ class AgentFactory:
         store_config = agent_params.pop("store", None)
         store = self._register_store(store_config)
 
-        agent = agent_cls(model=model, tools=tools, system_prompt=system_prompt, middleware=middlewares, checkpointer=checkpointer, store=store)
+        # Register state schema
+        state_schema_class= agent_params.pop("state_schema", None)
+        state_schema = self.state_factory.create_state(state_schema_class, context=False)
+
+        # Register context schema
+        context_schema_class= agent_params.pop("context_schema", None)
+        context_schema = self.state_factory.create_state(context_schema_class, context=True)
+
+        agent = agent_cls(model=model, tools=tools, system_prompt=system_prompt,
+                          middleware=middlewares, checkpointer=checkpointer,
+                          state_schema=state_schema, context_schema=context_schema,
+                          store=store, name=agent_name, **vars(args), **agent_params)
 
         logger.info(f'Registering agent {agent_name} successfully completed.')
         return agent, agent.agent, user_prompt

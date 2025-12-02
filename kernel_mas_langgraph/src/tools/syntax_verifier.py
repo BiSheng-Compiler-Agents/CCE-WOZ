@@ -10,11 +10,18 @@ from typing import *
 import logging
 import textwrap
 import shutil
-from kernel_mas.src.utils import get_logger
-from kernel_mas import KERNEL_PATH, STATE_TRACKER
+from kernel_mas_langgraph.src.utils import get_logger
+from kernel_mas_langgraph import KERNEL_PATH
 import tempfile
 from langchain.tools import tool, ToolRuntime
 from kernel_mas_langgraph.src.tools import BaseTool
+from langgraph.types import Command
+from langchain.tools import InjectedToolCallId
+from pydantic import BaseModel, Field
+from langchain.messages import ToolMessage
+
+class ArgsSchema(BaseModel):
+    code: str = Field(..., description="The generated CCE kernel code which should be compiled by the CCE compiler.")
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -30,8 +37,6 @@ class CCECTool(BaseTool):
         logger.info("Initializing CCEC syntax verifier tool successfully completed.")
 
     def _run_compile(self, code: str) -> str:
-        logger.info(f'Invoking the CCEC syntax verifier tool...')
-
         # Write code into a cce file in a temporary directory
         temp_path = tempfile.mkdtemp(prefix="syntax_verifier_", dir="/tmp")
         os.makedirs(temp_path, exist_ok=True)
@@ -46,17 +51,11 @@ class CCECTool(BaseTool):
         # Clean up
         shutil.rmtree(temp_path)
 
-        logger.info(f'Invoking the CCEC syntax verifier tool successfully completed.')
-
         if compile_result['status']:
             message = 'Congratulations! Your code is compiled without any errors.'
-            logger.info(message)
-            STATE_TRACKER[self.agent] = 1
-            return message
+            return True, message
         
-        logger.error(compile_result['compiler_stderr'])
-
-        return compile_result['compiler_stderr']
+        return False, compile_result['compiler_stderr']
                 
     @staticmethod
     def compile(cce_file: str, **kwargs) -> Dict:
@@ -141,14 +140,26 @@ class CCECTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable="syntax_verifier", parse_docstring=True)
-        def wrapped_tool_call(code: str) -> str:
+        @tool(name_or_callable="syntax_verifier", args_schema=ArgsSchema)
+        def wrapped_tool_call(code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str | Command:
             """This is a tool that uses CCE compiler to check for any compilation errors.
 
-            Args:
-                code: The generated CCE kernel code which should be compiled by the CCE compiler.
             """
-            return self._run_compile(code)
+            status, message = self._run_compile(code)
+
+            # Must wrap message with ToolMessage when using Command
+            if status:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=message,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "fsm_state_transition": 1,
+                    })
+            
+            return message
 
         return wrapped_tool_call
 

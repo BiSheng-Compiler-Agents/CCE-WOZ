@@ -78,9 +78,7 @@ class PartitionTool(BaseTool):
                 partitions.append((f, s, e))
             else:
                 if flag:
-                    message = "More than one global function found inside the code!"
-                    logger.error(message)
-                    raise Exception(message)
+                    return "More than one global function found inside the code!"
                 else:
                     flag = True
 
@@ -333,8 +331,7 @@ class PartitionTool(BaseTool):
         }
 
         if not compile_result['status']:
-            logger.error(compile_result['compiler_stderr'])
-            raise Exception(compile_result['compiler_stderr'])
+            return compile_result['compiler_stderr']
 
         logger.info(f'Compiling file: {cce_file} successfully completed.')
         with open(json_path, 'r') as f:

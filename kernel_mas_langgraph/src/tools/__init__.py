@@ -6,6 +6,7 @@ from .fileio import FileLoadTool, FileSaveTool
 from .rag import ExampleRetrieverTool, InstructionRetrieverTool, HostRetrieverTool
 from .partition import TSPTool, PartitionTool
 from .combiner import CombinerTool
+from .final_answer import FinalAnswerTool
 
 __all__ = [
     'BaseTool',
@@ -19,5 +20,6 @@ __all__ = [
     'HostRetrieverTool',
     'TSPTool',
     'PartitionTool',
-    'CombinerTool'
+    'CombinerTool',
+    'FinalAnswerTool'
 ]

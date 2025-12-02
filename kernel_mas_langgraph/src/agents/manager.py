@@ -16,12 +16,6 @@ from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
-from typing import Annotated
-from langchain.agents.middleware.types import AgentState, PrivateStateAttr, OmitFromInput, OmitFromOutput
-from langgraph.channels.ephemeral_value import EphemeralValue
-
-class CustomState(AgentState):
-    state: Annotated[str | None, PrivateStateAttr]
 
 class Manager(BaseAgent):
     def __init__(self,
@@ -39,6 +33,7 @@ class Manager(BaseAgent):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         super().__init__(
             model=model,
@@ -46,7 +41,7 @@ class Manager(BaseAgent):
             system_prompt=system_prompt,
             middleware=middleware,
             response_format=response_format,
-            state_schema=CustomState,
+            state_schema=state_schema,
             context_schema=context_schema,
             checkpointer=checkpointer,
             store=store,
@@ -55,6 +50,7 @@ class Manager(BaseAgent):
             debug=debug,
             name=name,
             cache=cache,
+            **kwargs
             )
    
     @property

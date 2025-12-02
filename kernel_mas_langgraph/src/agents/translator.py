@@ -17,6 +17,21 @@ from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
+from langgraph.config import get_stream_writer  
+from kernel_mas_langgraph.src.utils import AgentLogger
+from langgraph.types import Command
+from langchain.messages import ToolMessage
+from langchain.tools import InjectedToolCallId
+from typing import Annotated
+from pydantic import BaseModel, Field
+import os
+from kernel_mas_langgraph import OUTPUT_PATH
+from langgraph.errors import GraphRecursionError
+from langgraph.types import RetryPolicy
+
+class ArgsSchema(BaseModel):
+    task: str = Field(..., description="Task description for the agent to complete.")
+    triton_code: str = Field(..., description="The original Triton kernel code which should be translated to cce kernel.")
 
 class Translator(BaseAgent):
     def __init__(self,
@@ -34,6 +49,7 @@ class Translator(BaseAgent):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         super().__init__(
             model=model,
@@ -50,23 +66,64 @@ class Translator(BaseAgent):
             debug=debug,
             name=name,
             cache=cache,
+            **kwargs
             )
-   
+           
     @property
     def agent_call(self):
-        @tool(name_or_callable="translator", parse_docstring=True)
-        def wrapped_agent_call(task: str, triton_code: str):
+        @tool(name_or_callable="translator", args_schema=ArgsSchema)
+        def wrapped_agent_call(task: str, triton_code: str, tool_call_id: Annotated[str, InjectedToolCallId]):
             """This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations.
 
-            Args:
-                task: Task description for the agent to complete.
-                triton_code: The original Triton kernel code which should be translated to cce kernel.
             """
+            kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+            kernel_dir = os.path.dirname(self.kernel_path)
+            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
+            file_name = f'{kernel_name}_translator.cce'
+            cce_file = os.path.join(output_dir, file_name)
+
             user_message = f'Task:\n{task}\nTriton code:\n{triton_code}'
-            result = self.agent.invoke({
-                "messages": [{"role": "user", "content": user_message}]
-            })
-            return result["messages"][-1].content
+
+            for _ in range(self.num_retries):
+                try:
+                    self.logger.log_task(user_message, self.agent.name)
+                    result = self.agent.invoke({
+                        "messages": [{"role": "user", "content": user_message}],
+                    },
+                    context={"agent": "translator", "recursion_limit": self.recursion_limit}
+                    )
+                    break
+                except GraphRecursionError:
+                    self.logger.log_error("Reached max recursion limit. Trying again...")
+            else:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content="Agent could not complete its task please try again!",
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "translated": False,
+                    "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
+                    })
+
+            final_answer = result["messages"][-1].content
+            is_final_answer = result.get("is_final_answer", False)
+            self.logger.log_final_answer(final_answer, self.agent.name)
+
+            if is_final_answer:
+                with open(cce_file, 'w') as f:
+                    f.write(final_answer)
+            
+            return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "translated": is_final_answer,
+                    })
 
         return wrapped_agent_call
 

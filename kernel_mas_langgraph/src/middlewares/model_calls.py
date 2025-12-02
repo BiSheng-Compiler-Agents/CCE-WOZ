@@ -1,16 +1,9 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, '.')
+
 from langchain.agents.middleware import wrap_model_call, ModelRequest, ModelResponse
 from typing import Callable
-
-@wrap_model_call
-def select_tools(
-    request: ModelRequest,
-    handler: Callable[[ModelRequest], ModelResponse],
-) -> ModelResponse:
-    """Middleware to select relevant tools based on state/context."""
-    # Select a small, relevant subset of tools based on state/context
-    # relevant_tools = select_relevant_tools(request.state, request.runtime)
-    # return handler(request.override(tools=relevant_tools))
-    pass
 
 @wrap_model_call
 def dynamic_model(

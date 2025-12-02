@@ -30,11 +30,9 @@ class ExampleRetrieverTool(BaseTool):
                 ):
 
         if not isinstance(doc_paths, list):
-            logger.error("doc_paths must be a list!")
             raise Exception("doc_paths must be a list!")
     
         if "vector_instructions.yaml" in doc_paths:
-            logger.error("vector_instructions.yaml must be used with InstructionRetrieverTool!")
             raise Exception("vector_instructions.yaml must be used with InstructionRetrieverTool!")
 
         all_docs = []
@@ -45,7 +43,6 @@ class ExampleRetrieverTool(BaseTool):
             with open(os.path.join(DATABASE_PATH, doc_path), 'r') as f:
                 docs = [json.loads(line) for line in f]
             if "text" not in docs[0].keys():
-                logger.error('The provided JSONL file should contain lines like with key "text": {"text": "document"}')
                 raise Exception('The provided JSONL file should contain lines like with key "text": {"text": "document"}')
             all_docs.extend(docs)
 
@@ -171,8 +168,7 @@ class ExampleRetrieverTool(BaseTool):
 
         self.tool_calls += 1
         if not isinstance(query, str):
-            logger.error("Your search query must be a string")
-            raise Exception("Your search query must be a string")
+            return "Your search query must be a string"
 
         # Retrieve relevant documents
         docs = self.retriever.invoke(query)
@@ -233,7 +229,6 @@ class InstructionRetrieverTool(BaseTool):
             raise Exception(f'Documents file should be a yaml file, but received file extension is: {ext}')   
         inst_path = os.path.join(DATABASE_PATH, f"{doc_path}")
         if not os.path.exists(inst_path):
-            logger.error(f"Could not find instruction database in: {inst_path}")
             raise Exception(f"Could not find instruction database in: {inst_path}")
         
         with open(inst_path, 'r') as f:
@@ -262,8 +257,7 @@ class InstructionRetrieverTool(BaseTool):
 
         self.tool_calls += 1
         if not isinstance(query, str):
-            logger.error("Your search query must be a string")
-            raise Exception("Your search query must be a string")
+            return "Your search query must be a string!"
 
         # Retrieve relevant documents
         instruction = self._text_preprocess(query)
@@ -288,8 +282,7 @@ class InstructionRetrieverTool(BaseTool):
         try:
             instruction = re.findall(r"Guide for instruction (.*?)(?:\.|$)", text)[-1]
         except IndexError:
-            logger.error("Provide your query for an instruction in format: Guide for instruction 'instruction name'")
-            raise Exception("Provide your query for an instruction in format: Guide for instruction 'instruction name'")
+            return "Provide your query for an instruction in format: Guide for instruction 'instruction name'"
 
         instruction = instruction.strip("'")
 

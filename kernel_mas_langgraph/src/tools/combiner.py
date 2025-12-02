@@ -33,7 +33,6 @@ class CombinerTool(BaseTool):
             message = dedent(f'''
                              Could not find translator agent's output file with name {translator_file_name}!
                              ''')
-            logger.error(message)
 
             return message
 
@@ -46,7 +45,6 @@ class CombinerTool(BaseTool):
                     Could not find metadata file for partitions!
                     Make sure to call the `partitioner` tool first, then vectorize each partition using `optimizer` agent before calling `combiner` tool!
                     ''')
-            logger.error(message)
 
             return message 
         
@@ -60,7 +58,6 @@ class CombinerTool(BaseTool):
                     Could not find any vectorized partition!
                     Make sure to vectorize each partition using `optimizer` agent before calling `combiner` tool!     
                     ''')
-            logger.error(message)
 
             return message 
         
@@ -69,7 +66,6 @@ class CombinerTool(BaseTool):
                     The number of vectorized partitions does not match the total number of partitions that need to be vectorized!
                     Make sure to vectorize all partitions using `optimizer` agent before calling `combiner` tool!      
                     ''')
-            logger.error(message)
 
             return message 
         
@@ -81,17 +77,17 @@ class CombinerTool(BaseTool):
             with open(os.path.join(path, f), 'r') as f:
                 vector_partition_code = f.read()
 
-            vec_scope = re.search(r'__VEC_SCOPE__ \{', vector_partition_code)
+            vec_scope = re.search(r'__VEC_SCOPE__\s*\{', vector_partition_code)
             if not vec_scope:
                 message = dedent(f'''
                     Could not find any __VEC_SCOPE__ in Partition_{i}!
                     Ask `optimizer` agent to optimize this partition before calling the `combiner` tool!      
                     ''')
-                logger.error(message)
+
                 return message
             
             s, e = vec_scope.span(0)
-            vec_scope_code = '__VEC_SCOPE__ {'
+            vec_scope_code = vector_partition_code[s:e]
             s += len(vec_scope_code)
             open_count = 1
             close_count = 0
@@ -134,6 +130,6 @@ class CombinerTool(BaseTool):
 
 if __name__ == "__main__":
       
-    combinator = CombinerTool(kernel_path='Triton_kernels/02-fused-softmax/02-fused-softmax-kernel.py', experiment='fused_softmax')
-    code = combinator.forward()
+    combinator = CombinerTool(kernel_path='Triton_kernels/01-vector-add/01-vector-add-kernel.py', experiment='test')
+    code = combinator._combine()
     print(code)

@@ -8,7 +8,7 @@ from kernel_mas.src.utils import get_logger
 import json
 from pathlib import Path
 from jsonschema import validate
-from kernel_mas import DATASET_PATH
+from kernel_mas_langgraph import DATASET_PATH
 import shutil
 
 logger = get_logger(__name__, enable_console=True)
@@ -83,6 +83,7 @@ def check_config(config: Dict) -> None:
         "type": "object",
         "properties": {
             "name": { "type": "string" },
+            "class": { "type": "string" },
             "params": {
                 "type": "object",
                 "properties": {
@@ -90,9 +91,10 @@ def check_config(config: Dict) -> None:
                         "type": "object",
                         "properties": {
                             "name": { "type": "string" },
+                            "class": { "type": "string" },
                             "params": { "type": "object", "default": "Make sure to provide at least the api server and model id." }
                             },
-                        "required": ["name", "params"]
+                        "required": ["name", "class", "params"]
                         },
                     "tools": {
                         "type": "array",
@@ -100,10 +102,10 @@ def check_config(config: Dict) -> None:
                         "items": { 
                             "type": "object",
                             "properties": {
-                                "name": { "type": "string" },
+                                "class": { "type": "string" },
                                 "params": { "type": "object", "default": {} }
                                 },
-                            "required": ["name", "params"]
+                            "required": ["class", "params"]
                             }
                         },
                     "middlewares": {
@@ -112,10 +114,10 @@ def check_config(config: Dict) -> None:
                         "items": { 
                             "type": "object",
                             "properties": {
-                                "name": { "type": "string" },
+                                "class": { "type": "string" },
                                 "params": { "type": "object", "default": {} }
                                 },
-                            "required": ["name", "params"]
+                            "required": ["class", "params"]
                             }
                         },
                     "managed_agents": {
@@ -128,7 +130,7 @@ def check_config(config: Dict) -> None:
                 "required": ["model", "tools", "middlewares", "managed_agents", "prompt"]
                 }
             },
-        "required": ["name", "params"]
+        "required": ["name", "class", "params"]
         }
     
     validate(config, schema)

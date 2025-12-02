@@ -17,6 +17,18 @@ from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
+from langgraph.types import Command
+from langchain.messages import ToolMessage
+from langchain.tools import InjectedToolCallId
+from typing import Annotated
+from pydantic import BaseModel, Field
+import os
+from kernel_mas_langgraph import OUTPUT_PATH
+from langgraph.errors import GraphRecursionError
+
+class ArgsSchema(BaseModel):
+    task: str = Field(..., description="Task description for the agent to complete.")
+    cce_code: str = Field(..., description="The cce kernel to be optimized.")
 
 class OptimizerManager(BaseAgent):
     def __init__(self,
@@ -34,6 +46,7 @@ class OptimizerManager(BaseAgent):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         super().__init__(
             model=model,
@@ -50,23 +63,63 @@ class OptimizerManager(BaseAgent):
             debug=debug,
             name=name,
             cache=cache,
+            **kwargs
             )
    
     @property
     def agent_call(self):
-        @tool(name_or_callable="optimizer_manager", parse_docstring=True)
-        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime[None, AgentState]) -> str:
+        @tool(name_or_callable="optimizer_manager", args_schema=ArgsSchema)
+        def wrapped_agent_call(task: str, cce_code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
 
-            Args:
-                task: Task description for the agent to complete.
-                cce_code: The cce kernel translated from a Triton kernel to optimize.
             """
-            user_message = f'Task:\n{task}\CCE code:\n{cce_code}'
-            result = self.agent.invoke({
-                "messages": [{"role": "user", "content": user_message}]
-            })
-            return result["messages"][-1].content
+            kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+            kernel_dir = os.path.dirname(self.kernel_path)
+            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
+            file_name = f'{kernel_name}_optimizer_manager.cce'
+            cce_file = os.path.join(output_dir, file_name)
+
+            user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
+            for _ in range(self.num_retries):
+                try:
+                    self.logger.log_task(user_message, self.agent.name)
+                    result = self.agent.invoke({
+                        "messages": [{"role": "user", "content": user_message}]
+                    },
+                    context={"agent": "optimizer_manager"}
+                    )
+                    break
+                except GraphRecursionError:
+                    self.logger.log_error("Reached max recursion limit. Trying again...")
+            else:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content="Agent could not complete its task please try again!",
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "optimized": False,
+                    "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
+                    })
+
+            final_answer = result["messages"][-1].content
+            is_final_answer = result.get("is_final_answer", False)
+            self.logger.log_final_answer(final_answer, self.agent.name)
+
+            if is_final_answer:
+                with open(cce_file, 'w') as f:
+                    f.write(final_answer)
+
+            return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "optimized": is_final_answer,
+                    })
 
         return wrapped_agent_call
 

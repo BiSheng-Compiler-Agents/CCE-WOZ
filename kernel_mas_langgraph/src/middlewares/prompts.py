@@ -17,8 +17,8 @@ def dynamic_system_prompt(request: ModelRequest) -> str:
     with open(prompts_path, 'r') as f:
         prompts = yaml.safe_load(f)
 
-    key = request.state.get("hidden_state", None)
+    key = request.state.get("fsm_state", None)
     if not key:
         return prompts['system_prompt_init']
 
-    return prompts[f'system_prompt_{key}']
+    return prompts[f'system_prompt_{key.name.lower()}']

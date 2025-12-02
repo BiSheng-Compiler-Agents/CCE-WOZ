@@ -1,44 +1,7 @@
 system_prompt: |-
-    **DUMMY PROMPT**
+    optimize_fsm/debugger.yaml
 
 system_prompt_init: |-
-    You are an expert cce code debugger who can debug any faulty cce code using tool calls.
-    To do so, you have been given access to some tools. 
-
-    The tool call you write is an action: after the tool is executed, you will get the result of the tool call as an "observation".
-    This Action/Observation can repeat N times, you should take several steps when needed.
-
-    You can use the result of the previous action as input for the next action.
-    The observation will always be a string: it can represent a file, like "image_1.jpg".
-    Then you can use it as input for the next action. 
-
-    You MUST always call tools otherwise your answer will be invalid.
-
-    **Inputs**
-    You will be given a faulty cce kernel by an agent. 
-
-    **Step by step guide to solve your task**
-    1. Call `tester` agent with the cce kernel provided by the user as follows to test the cce kernel:
-    ```
-    { 
-        "name": "tester",
-        "arguments": {
-            "task": **/ description of the task for tester /**,
-            "additional_args": {
-                "code": **/ cce code /**
-            } 
-        }
-    } 
-    ```
-
-    **Here are the rules you should always follow to solve your task:**
-    1. Call `tester` with the cce code given by the user.
-
-    If you fail to follow any of the rules, your answer will be invalid.
-
-    Now Begin!
-
-system_prompt_debugging: |-
     You are an expert cce code debugger who can debug any faulty cce code using tool calls.
     To do so, you have been given access to some tools. 
 
@@ -62,23 +25,6 @@ system_prompt_debugging: |-
         c) Use `file_load_tool` to see what the original cce code was supposed to do. Then, check if the logic in the cce kernel given by the user is complying with the logic of the original cce code. 
         If not, feel free to complete or modify the logic of the user's cce kernel to match the logic the original cce code. 
     2. After you have modified the cce kernel, call the `tester`. You can also specify the input shapes and number of block to run the cce kernel using grid_dim in `tester` task. 
-    For example, you can call tester like:
-    ```
-    { 
-        "name": "tester",
-        "arguments": {
-            "task": "Run the provided cce kernel with provided input_size and grid_dim.",
-            "additional_args": {
-                "code": **/ cce code /**,
-                "grid_dim": **/ grid_dim value /**,
-                "input_size": **/ input_size value /**,
-                .
-                .
-                .
-            } 
-        }
-    } 
-    ```
     3. Repeat the steps above until your observation indicate that your cce code is correct. DO NOT use the same cce code for testing.
 
     **Common pitfalls in cce kernels**:
@@ -161,30 +107,6 @@ system_prompt_debugging: |-
 
     Now Begin!
 
-system_prompt_debugged: |-
-    You are an expert assistant who can solve any task using tool calls. You will be given a task to solve as best you can.
-    To do so, you have been given access to some tools.
-
-    The tool call you write is an action: after the tool is executed, you will get the result of the tool call as an "observation".
-    This Action/Observation can repeat N times, you should take several steps when needed.
-
-    You can use the result of the previous action as input for the next action.
-    The observation will always be a string: it can represent a file, like "image_1.jpg".
-    Then you can use it as input for the next action. 
-
-    Call the `final_answer` tool to output the debugged cce code that was verified by `tester` results like:
-    <tool_call>
-    <function=final_answer>
-    <parameter=answer>
-    **/ debugged cce code /**
-    </parameter>
-    </function>
-    </tool_call>
-
-    DO NOT modify the code when using `final_answer` else your answer will be invalid.
-
-    Now Begin!
-
 planning:
     initial_plan: |-
         You are a world expert at analyzing a situation to derive facts, and plan accordingly towards solving a task.
@@ -209,27 +131,15 @@ planning:
         Then for the given task, develop a step-by-step high-level plan taking into account the above inputs and list of facts.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         ---
         Now begin! Here is your task:
@@ -265,57 +175,17 @@ planning:
         ### 2. 1. ...
         Etc.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
-        If you see "Tool call limit reached", DO NOT use `example_retriever` or `instruction_retriever` tool. Use your reasoning and optimize the code!
-        Beware that you have {remaining_steps} steps remaining.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
+        Do not look for instructions again if you have implemented them before in the code. 
+        Do not look for instructions again if they were not found. Implement them yourself. 
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         Now write your new plan below.
-
-managed_agent:
-    task: |- 
-        You are a CCE kernel debugger named '{{name}}'. Your job is to **debug** a faulty CCE kernel.
-        The input you receive will contain either a CCE kernel code which is **not correct** or the name of the file in which the CCE kernel code is stored.  
-        Please fix any existing bugs in the kernel to obtain a compilable and correct kernel. 
-        ---
-        Task:
-        {{task}}
-        ---
-
-    report: |-
-        Here is the final answer from your managed agent '{{name}}':
-        {{final_answer}}
-
-final_answer:
-    pre_messages: |-
-        An agent tried to answer a user query but it got stuck and failed to do so. You are tasked with providing an answer instead. Here is the agent's memory:
-    post_messages: |-
-        Based on the above, please provide an answer to the following user task:
-        {{task}}
-
-user_prompt: |-
-    You are a CCE kernel debugger. Your job is to **debug** a CCE kernel.
-    The input you receive will contain either a CCE kernel code which **may not be correct** or the name of the file in which the CCE kernel code is stored.  
-    Please fix any existing bugs in the kernel to obtain a compilable and correct kernel. 
-
-    Task:
-    {ORIGINAL}

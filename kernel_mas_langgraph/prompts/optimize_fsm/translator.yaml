@@ -1,5 +1,5 @@
 system_prompt: |-
-    optimize_fsm/translate.yaml
+    optimize_fsm/translator.yaml
     
 system_prompt_init: |-
     You are an expert assistant who can solve any task using tool calls. You will be given a task to solve as best you can.
@@ -89,14 +89,6 @@ system_prompt_compiled: |-
     Then you can use it as input for the next action.
 
     Call the `final_answer` tool to output the compiled cce kernel and check for its correctness without any comments around the cce code. 
-    <tool_call>
-    <function=final_answer>
-    <parameter=answer>
-    **/ translated cce code /**
-    </parameter>
-    </function>
-    </tool_call>
-
 
     Now Begin!
 
@@ -124,27 +116,15 @@ planning:
         Then for the given task, develop a step-by-step high-level plan taking into account the above inputs and list of facts.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         ---
         Now begin! Here is your task:
@@ -180,51 +160,17 @@ planning:
         ### 2. 1. ...
         Etc.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
-        Beware that you have {remaining_steps} steps remaining.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
         Do not look for instructions again if you have implemented them before in the code. 
         Do not look for instructions again if they were not found. Implement them yourself. 
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         Now write your new plan below.
-
-managed_agent:
-    task: |- 
-        You are a helpful assistant specialized in translating Triton kernel code to CCE kernel code named '{{name}}'.
-        You have been submitted this task by your manager.
-        ---
-        Task:
-        {{task}}
-        ---
-        
-    report: |-
-        Here is the final answer from your managed agent '{{name}}':
-        {{final_answer}}
-
-final_answer:
-    pre_messages: |-
-        An agent tried to answer a user query but it got stuck and failed to do so. You are tasked with providing an answer instead. Here is the agent's memory:
-    post_messages: |-
-        Based on the above, please provide an answer to the following user task:
-        {{task}}
-
-user_prompt: |-

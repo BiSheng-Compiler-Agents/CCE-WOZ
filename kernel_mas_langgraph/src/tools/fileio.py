@@ -23,13 +23,11 @@ class FileLoadTool(BaseTool):
 
         # Check if path exists
         if not file_path.exists():
-            raise FileNotFoundError(
-                f"File with name '{file_name}' does not exist.")
+            return f"File with name '{file_name}' does not exist."
 
         # Check if file exists
         if not file_path.is_file():
-            raise ValueError(
-                f"The argument file_name with value '{file_name}' does not point to a file.")
+            return "The argument file_name with value '{file_name}' does not point to a file."
 
         with open(file_path, 'r', encoding='utf-8') as file:
             file_content = file.read()
@@ -57,12 +55,6 @@ class FileSaveTool(BaseTool):
         self.experiment = experiment
 
     def _save(self, content: str, file_name: str) -> str:
-        if self.agent == "debugger" and os.path.splitext(file_name)[-1] != '.cpp':
-            raise Exception(textwrap.dedent('''
-                                            You can only save host codes in a file with cpp extension!
-                                            DO NOT attempt to save cce kernel codes.
-                                            ''')) 
-           
         kernel_dir = os.path.dirname(self.kernel_path)
         output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
         os.makedirs(output_dir, exist_ok=True)  

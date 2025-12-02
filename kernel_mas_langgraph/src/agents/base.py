@@ -11,6 +11,7 @@ from langgraph.types import Checkpointer
 from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
+from kernel_mas_langgraph.src.utils import AgentLogger
 
 class BaseAgent(ABC):
     def __init__(self,
@@ -28,6 +29,7 @@ class BaseAgent(ABC):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         
         self.agent = create_agent(model=model,
@@ -45,6 +47,12 @@ class BaseAgent(ABC):
                                   name=name,
                                   cache=cache
                                   )
+        
+        self.logger = AgentLogger()
+        self.experiment = kwargs.get('experiment', None)
+        self.kernel_path = kwargs.get('kernel_path', None)
+        self.num_retries = kwargs.get("num_retries", 1)
+        self.recursion_limit = kwargs.get("recursion_limit", 25)
 
     @property
     @abstractmethod

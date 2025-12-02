@@ -170,14 +170,12 @@ class ConstructorTool(BaseTool):
                              
             }                
             ''')
-            logger.error(message)
             raise Exception(message)
 
         if len(input_vars_names) != len(return_vars_list):
             message = dedent('''
             The number of input variables in cpu_reference() function does not match the number of return variables in initialize() function! 
             ''')
-            logger.error(message)
             raise Exception(message)
         
         input_args_modified = []
@@ -189,7 +187,6 @@ class ConstructorTool(BaseTool):
                 message = dedent(f'''
                 The return variable {return_var} in initialize() function could not be found in input arguments of cpu_reference() function! 
                 ''')
-                logger.error(message)
                 raise Exception(message)
 
         # Reorder cpu_reference inputs
@@ -226,7 +223,6 @@ class ConstructorTool(BaseTool):
                 return std::make_tuple(/* variables to return */)
             }                
             ''')
-            logger.error(message)
             raise Exception(message)
         
         pat = re.compile(
@@ -242,14 +238,12 @@ class ConstructorTool(BaseTool):
             message = dedent('''
             Entry function is missing from the cce code! 
             ''')
-            logger.error(message)
             raise Exception(message)
 
         if len(cce_kernel_args_list) != len(return_vars_list):
             message = dedent('''
             The number of returned variables in initialize() function does not match the number of arguments in the entry function of cce kernel! 
             ''')
-            logger.error(message)
             raise Exception(message)
         
         for i, (kernel_arg, return_var) in enumerate(zip(cce_kernel_args_list, return_vars_list)):
@@ -257,7 +251,6 @@ class ConstructorTool(BaseTool):
                 message = dedent(f'''
                 The returned variable name in initialize() function and cce entry function argument name at index {i} do not match! 
                 ''')
-                logger.error(message)
                 raise Exception(message)
 
         return init_function, return_vars_list
@@ -427,7 +420,8 @@ class ConstructorTool(BaseTool):
         return cleanup_function
 
     def _construct_defines_includes(self):
-        match = re.search(r'extern "C" __global__ \[aicore\] void (.*?)\(', self.cce_code)
+        pattern = re.compile(r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*', re.DOTALL)
+        match = pattern.search(self.cce_code)
         if not match:
             raise Exception('Could not find the entry function in the cce code!')
         
@@ -486,7 +480,6 @@ class ConstructorTool(BaseTool):
             message = dedent(f'''
                 Could not find `grid_dim` in your host code! Please specify it using #define.  
                 ''').strip()
-            logger.error(message)
             raise Exception(message)
 
         predefined_functions = dedent(r'''

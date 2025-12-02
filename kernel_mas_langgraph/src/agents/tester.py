@@ -17,6 +17,24 @@ from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
+from langgraph.types import Command
+from langchain.messages import ToolMessage
+from langchain.tools import InjectedToolCallId
+from typing import Annotated
+from pydantic import BaseModel, Field
+import os
+import tempfile
+from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph.src.tools import CorrectnessTool
+import shutil
+import re
+from langgraph.errors import GraphRecursionError
+
+class ArgsSchema(BaseModel):
+    task: str = Field(..., description="Task description for the agent to complete.")
+    cce_code: str = Field(..., description="The cce kernel to be tested.")
+    grid_dim: int = Field(default=1, description="The number of blocks to use when launching the cce kernel.")
+    inputs_size: int = Field(default=64, description="The size of inputs to test the cce kernel with.")
 
 class Tester(BaseAgent):
     def __init__(self,
@@ -34,6 +52,7 @@ class Tester(BaseAgent):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         super().__init__(
             model=model,
@@ -50,25 +69,130 @@ class Tester(BaseAgent):
             debug=debug,
             name=name,
             cache=cache,
+            **kwargs
             )
-   
+        
+        self.gpp_flags = kwargs.get('gpp_flags', None)
+           
     @property
     def agent_call(self):
-        @tool(name_or_callable="tester", parse_docstring=True)
-        def wrapped_agent_call(task: str, cce_code: str, grid_dim: int, inputs_size: int, runtime: ToolRuntime[None, AgentState]) -> str:
+        @tool(name_or_callable="tester", args_schema=ArgsSchema)
+        def wrapped_agent_call(task: str, cce_code: str, grid_dim: int, inputs_size: int, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """""This agent is specialized in testing cce kernels. Accepts CCE codes as input and tests them.
 
-            Args:
-                task: Task description for the agent to complete.
-                cce_code: The cce kernel to be debugged.
-                grid_dim: The number of blocks to use whne launching the cce kernel.
-                inputs_size: The size of inputs to test the cce kernel with. 
             """
-            user_message = f'Task:\n{task}\CCE code:\n{cce_code}'
-            result = self.agent.invoke({
-                "messages": [{"role": "user", "content": user_message}]
-            })
-            return result["messages"][-1].content
+            partition_number = runtime.context.get("partition_number", 0)
+            agent = runtime.context["agent"]
+            kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+            kernel_dir = os.path.dirname(self.kernel_path)
+            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
+            host_file_name = f'{kernel_name}_partition_{partition_number}_host_optimizer.cpp'
+            host_file = os.path.join(output_dir, host_file_name)
 
+            # write cce kernel into a file to be used later by correctness verifier tool
+            temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
+            test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
+            with open(test_file, 'w') as f:
+                f.write(cce_code)
+
+            match = re.search(r"__VEC_SCOPE__", cce_code)
+            simplified = False
+            if not match:
+                simplified = True
+
+            # check if debugger's cce code is correct and skip tester. Should not be a simplified kernel. 
+            if agent == "debugger" and not simplified:
+                if not os.path.exists(host_file):
+                    raise FileNotFoundError(f'File not found: {host_file}. Optimizer TESTING state must have failed.')
+                shutil.copy(host_file, temp_path)
+
+                _, correctness_result = CorrectnessTool.verify(host_file_name,
+                                       temp_path,
+                                       self.experiment,
+                                       False,
+                                       **(self.gpp_flags or {}))
+                
+                # The cce code is correct. Tested with host code saved from optimizers TESTING state
+                if correctness_result['status']:
+                    # cleanup
+                    shutil.rmtree(temp_path)
+
+                    self.logger.log_final_answer(f"Debugger code is correct:\n{cce_code}", self.agent.name)
+                    return Command(update={
+                        "messages": [
+                            ToolMessage(
+                                content=cce_code,
+                                tool_call_id=tool_call_id
+                                )
+                            ],
+                        "tested": True,
+                        "is_final_answer": True, 
+                        })
+
+            user_message = f'Task:\n{task}\nCCE code to be tested:\n{cce_code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
+            for _ in range(self.num_retries):
+                try:
+                    self.logger.log_task(user_message, self.agent.name)
+                    result = self.agent.invoke({
+                        "messages": [{"role": "user", "content": user_message}]
+                    },
+                    context={"agent": "tester", "partition_number": partition_number, "test_file": test_file}
+                    )
+                    break
+                except GraphRecursionError:
+                    self.logger.log_error("Reached max recursion limit. Trying again...")
+            else:
+                # cleanup
+                shutil.rmtree(temp_path)
+                
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content="Agent could not complete its task please try again!",
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "tested": False,
+                    "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
+                    })
+
+            # cleanup
+            shutil.rmtree(temp_path)
+
+            final_answer = result["messages"][-1].content
+            is_final_answer = result.get("is_final_answer", False)
+            test_correct = result.get("correct", False)
+            
+            # Save host code in optimizer's Testing state
+            if agent == "optimizer":
+                host_code = result.get("host_code", None)
+                with open(host_file, 'w') as f:
+                    f.write(host_code)
+
+            if test_correct and agent == "optimizer":
+                self.logger.log_final_answer(f"Optimizer code is correct:\n{cce_code}", self.agent.name)
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=cce_code,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "tested": True,
+                    "is_final_answer": True, 
+                    })
+
+            self.logger.log_final_answer(final_answer, self.agent.name)
+            return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "tested": is_final_answer,
+                    "fsm_state_transition": 1 if is_final_answer and agent == "optimizer" else 0, 
+                    })
+        
         return wrapped_agent_call
 

@@ -11,12 +11,21 @@ from textwrap import dedent
 import shutil
 from kernel_mas_langgraph.src.tools import CCECTool, ConstructorTool
 from kernel_mas_langgraph.src.utils import get_logger, sftp_file_transfer
-from kernel_mas_langgraph import OUTPUT_PATH, STATE_TRACKER, STATES, PARTITION, AgentState
+from kernel_mas_langgraph import OUTPUT_PATH
 import paramiko
 import re
 import tempfile
 from langchain.tools import tool
 from kernel_mas_langgraph.src.tools import BaseTool
+from pydantic import BaseModel, Field
+from langgraph.types import Command
+from langchain.tools import InjectedToolCallId
+from typing import Annotated
+from langchain.messages import ToolMessage
+
+class ArgsSchema(BaseModel):
+    host_code: str = Field(..., description='The generated host code to test the cce kernel. It can also be the file name of the saved host code')
+    cce_code: str = Field(..., description='CCE kernel code to test. It can also be the file name of the saved cce code') 
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -41,7 +50,7 @@ class CorrectnessTool(BaseTool):
 
         logger.info("Initializing correctness verifier tool successfully completed.")
 
-    def _run_verify(self, host_code: str, cce_code: str) -> str:
+    def _run_verify(self, host_code: str, cce_code: str) -> Tuple[bool, str, bool, str]:
 
         logger.info(f'Invoking the correctness verifier tool...')
         logger.info(f'Generated cce code:\n{cce_code}')
@@ -54,17 +63,22 @@ class CorrectnessTool(BaseTool):
             with open(host_path, 'r') as file:
                 host_code = file.read()
 
+        if os.path.splitext(cce_code)[-1] == '.cce':
+            kernel_path = os.path.dirname(self.kernel_path)
+            cce_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, cce_code)
+            if not os.path.exists(cce_path):
+                raise Exception(f'The provided path for cce code {cce_code} does not exist!')
+            with open(cce_path, 'r') as file:
+                cce_code = file.read()
+
         # Preprocess host code
         kernel_name = os.path.basename(self.kernel_path).split('.')[0]
-        constructor = ConstructorTool(host_code=host_code,
-                                      cce_code=cce_code,
-                                      kernel_path=self.kernel_path,
+        constructor = ConstructorTool(kernel_path=self.kernel_path,
                                       epsilon=self.epsilon)
         try:
-            host_code = constructor.construct()
+            host_code = constructor.construct(host_code=host_code, cce_code=cce_code)
         except Exception as e:
-            logger.error(e)
-            return e
+            return False, None, False, e
         
         logger.info(f'Generated host code:\n{host_code}')
 
@@ -85,87 +99,12 @@ class CorrectnessTool(BaseTool):
             The cce kernel cannot be compiled due to following errors:
             ''')
             message += compilation_result['compiler_stderr']
-            logger.error(message)
 
             # Clean up
             shutil.rmtree(temp_path)
 
-            return message
+            return False, None, False, message
         
-        if STATES["debugger"] == AgentState.INIT:
-            temp_path2 = tempfile.mkdtemp(prefix="correctness_verifier_", dir="/tmp")
-            os.makedirs(temp_path2, exist_ok=True)
-
-            kernel_name = os.path.basename(self.kernel_path).split('.')[0]  
-            kernel_dir = os.path.dirname(self.kernel_path)
-            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            os.makedirs(output_dir, exist_ok=True)
-            value = PARTITION["optimizer"]
-            file_name = f'{kernel_name}_partition_{value}_host_optimizer.cpp'
-            host_path = os.path.join(output_dir, file_name)
-            with open(host_path, 'w') as file:
-                file.write(host_code)
-
-            shutil.copy(host_path, temp_path2)
-
-            # copy cce code to another temp directory
-            cce_file = os.path.join(temp_path, f'{kernel_name}.o')
-            shutil.copy(cce_file, temp_path2)
-
-            # Compile host code and verify correctness
-            _, correctness_result = CorrectnessTool.verify(file_name,
-                                                        temp_path2,
-                                                        self.experiment,
-                                                        False,
-                                                        **(self.gpp_flags or {}))
-
-            shutil.rmtree(temp_path2)
-
-            if correctness_result and correctness_result['status']:
-                STATE_TRACKER["debugger"] = 2
-                STATE_TRACKER["tester"] = 1
-                message = dedent(f'''
-                            Congratulations! The cce kenel is correct.'
-                            ''').strip()
-                message += correctness_result['correctness_stdout']
-                logger.info(message)
-                return message
-        elif STATES["debugger"] == AgentState.DEBUGGING:
-            temp_path2 = tempfile.mkdtemp(prefix="correctness_verifier_", dir="/tmp")
-            os.makedirs(temp_path2, exist_ok=True)
-
-            # copy initial host code to another temp directory
-            kernel_name = os.path.basename(self.kernel_path).split('.')[0]  
-            kernel_dir = os.path.dirname(self.kernel_path)
-            output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            os.makedirs(output_dir, exist_ok=True)
-            value = PARTITION["optimizer"]
-            file_name = f'{kernel_name}_partition_{value}_host_optimizer.cpp'
-            host_path = os.path.join(output_dir, file_name)
-            shutil.copy(host_path, temp_path2)
-
-            # copy cce code to another temp directory
-            cce_file = os.path.join(temp_path, f'{kernel_name}.o')
-            shutil.copy(cce_file, temp_path2)
-
-            # Compile host code and verify correctness
-            _, correctness_result = CorrectnessTool.verify(file_name,
-                                                        temp_path2,
-                                                        self.experiment,
-                                                        False,
-                                                        **(self.gpp_flags or {}))
-            shutil.rmtree(temp_path2)
-
-            if correctness_result and correctness_result['status']:
-                STATE_TRACKER["debugger"] = 1
-                STATE_TRACKER["tester"] = 1
-                message = dedent(f'''
-                            Congratulations! The cce kenel is correct.'
-                            ''').strip()
-                message += correctness_result['correctness_stdout']
-                logger.info(message)
-                return message
-            
         # Compile host code and verify correctness
         host_compilation_result, correctness_result = CorrectnessTool.verify('correctness_check_host.cpp',
                                                     temp_path,
@@ -182,31 +121,17 @@ class CorrectnessTool(BaseTool):
             The host code cannot be compiled due to following errors:
             ''').strip()
             message += host_compilation_result['compiler_stderr']
-            logger.error(message)
 
-            return message
-        
-        # No host code errors
-        STATE_TRACKER["tester"] = 1
-        
-        if not correctness_result:
-            message = dedent(f'''
-            Congratulations! Your host code is compiled without any errors.'
-            ''').strip()
-            logger.info(message)
-
-            return message
+            return False, None, False, message
 
         if correctness_result['status']:
             message = dedent(f'''
                             The provided cce kernel outputs match the cpu_reference function outputs.'
                             ''').strip()
             message += correctness_result['correctness_stdout']
-            logger.info(message)
-            return message
+            return True, host_code, True, message
         else:
-            logger.info(correctness_result['correctness_stderr'])
-            return correctness_result['correctness_stderr']
+            return True, host_code, False, correctness_result['correctness_stderr']
  
     @staticmethod
     def verify(host_file: str, output_dir: str,
@@ -293,7 +218,6 @@ class CorrectnessTool(BaseTool):
             host_code_log = stdout.read().decode().strip() # make sure host code logs useful information cause it will be used by the agents!
         # raise error if kernel launch took too long
         except TimeoutError:
-            logger.error('Compiling host code took longer than 60s!')
             raise Exception('Compiling host code took longer than 60s!')
         logger.info("Compiling host code in the Davinci board successfully completed.")
 
@@ -318,7 +242,6 @@ class CorrectnessTool(BaseTool):
             host_code_log = stdout.read().decode().strip() # make sure host code logs useful information cause it will be used by the agents!
         # raise error if kernel launch took too long
         except TimeoutError:
-            logger.error('Running host binary took longer than 60s!')
             raise Exception('Running host binary took longer than 60s!')
         finally: 
             ssh.close() 
@@ -345,17 +268,31 @@ class CorrectnessTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='correctness_verifier', parse_docstring=True)
-        def wrapped_tool_call(host_code: str, cce_code: str) -> str:
+        @tool(name_or_callable='correctness_verifier', args_schema=ArgsSchema)
+        def wrapped_tool_call(host_code: str, cce_code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that compiles a given host code and cce kernel code and runs the host code to verify correctness of the cce kernel.
 
-            Args:
-                host_code: The generated host code to test the cce kernel. It can also be the file name of the saved host code
-                cce_code: CCE kernel code
             """
-        
-            return self._run_verify(host_code, cce_code)
+
+            status, host_code_full, correct, message = self._run_verify(host_code, cce_code)
+
+            if status: 
+                combined_message = f'Test result:\n{message}\nTested with:\n{host_code}'
+                return Command(update={
+                        "messages": [
+                            ToolMessage(
+                                content=combined_message,
+                                tool_call_id=tool_call_id
+                                )
+                            ],
+                        "host_code": host_code_full,
+                        "correct": correct,
+                        "is_final_answer": True,
+                        })
+
+            # return error message to tester
+            return message
 
         return wrapped_tool_call
 

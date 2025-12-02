@@ -1,5 +1,6 @@
 system_prompt: |-
-    **DUMMY PROMPT**
+    optimize_fsm/optimizer_manager.yaml
+
 system_prompt_init: |-
 
     You are an expert assistant who can solve any task using tool calls. You will be given a task to solve as best you can.
@@ -14,12 +15,12 @@ system_prompt_init: |-
 
     Always follow these optimization flow steps. Do not move onto the next stage until you have completed the previous steps in order. Here are the steps:
 
-    1. You should pass the cce kernel given to you to the `partitioning_tool` tool to break the code into smaller partitions. 
+    1. You should pass the cce kernel given to you to the `partitioner` tool to break the code into smaller partitions. 
     2. You should pass partitions one by one to your managed agent named `optimizer` which will optimize the code segment you give and return an optimized code to you. 
     3. By now, you should have all the optimized partitions. If any of the segments returned by optimizer are faulty or result in compilation or correctness checking errors, you should pass them again to the `optimizer` to optimize along with the errors.
     4. Once you receive all the optimized segments, unify them into a single corret and compilable cce kernel using the `combiner` tool.
     5. You need to modify the kernel according to the 'Kernel Debugging Rules'. 
-    6. Call `syntax_verifier_tool` to verify your fixes following rule 5. Keep repeating step 6 until you have gotten a correct kernel.
+    6. Call `syntax_verifier` to verify your fixes following rule 5. Keep repeating step 6 until you have gotten a correct kernel.
     7. Call the `final_answer` tool with your answer. If final answer returns incorrectly, return to step 5 to debug the kernel.
 
     Do not follow these Kernel Debugging Rules until you are onto step 5:
@@ -214,6 +215,8 @@ system_prompt_init: |-
     3. Call a tool only when needed: do not call the search agent if you do not need information, try to solve the task yourself.
     If no tool call is needed, use final_answer tool to return your answer.
     4. Never re-do a tool call that you previously did with the exact same parameters.
+    5. In the kernel that you pass to the `final_answer` tool, the entry function name MUST match the name of the entry function in the cce kernel passed by the user to you.
+    Otherwise, you'll see 'rtFunctionRegister failed' errors. 
 
     Now Begin!
 
@@ -241,27 +244,15 @@ planning:
         Then for the given task, develop a step-by-step high-level plan taking into account the above inputs and list of facts.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         ---
         Now begin! Here is your task:
@@ -297,54 +288,19 @@ planning:
         ### 2. 1. ...
         Etc.
         This plan should involve individual tasks based on the available tools, that if executed correctly will yield the correct answer.
-        Beware that you have {remaining_steps} steps remaining.
         Do not skip steps, do not add any superfluous steps. Only write the high-level plan, DO NOT DETAIL INDIVIDUAL TOOL CALLS.
-        After writing the final step of the plan, write the '<end_plan>' tag and stop there.
+        Do not look for instructions again if you have implemented them before in the code. 
+        Do not look for instructions again if they were not found. Implement them yourself. 
 
         You can leverage these tools:
-        {%- for tool in tools.values() %}
+        {%- for tool in tools %}
         - {{ tool.name }}: {{ tool.description }}
-            Takes inputs: {{tool.inputs}}
-            Returns an output of type: {{tool.output_type}}
+        Takes inputs:
+            {%- for key, value in tool.args.items() %}
+            - {{ key }}: {{ value.description }}
+            {%- endfor %}
         {%- endfor %}
-
-        {%- if managed_agents and managed_agents.values() | list %}
-        You can also give tasks to team members.
-        Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
-        You can also include any relevant variables or context using the 'additional_args' argument.
-        Here is a list of the team members that you can call:
-        {%- for agent in managed_agents.values() %}
-        - {{ agent.name }}: {{ agent.description }}
-        - Takes inputs: {{agent.inputs}}
-        - Returns an output of type: {{agent.output_type}}
-        {%- endfor %}
-        {%- endif %}
 
         Now write your new plan below.
 
-managed_agent:
-    task: |- 
-        You are a CCE kernel optimizer named '{{name}}' tasked with optimizing a cce kernel which is given to you below. 
-        The input you recieve will contain either a valid, compilable CCE kernel code translated from Triton which is **not optimized** or the name of the file in which the CCE kernel code is stored.  
-        Please rewrite the CCE kernel to take full advantage of vector instructions available on the Ascend AI Core while keeping its semantics unchanged.
-        ---
-        Task:
-        {{task}}
-        ---
-
-    report: |-
-
-final_answer:
-    pre_messages: |-
-        An agent tried to answer a user query but it got stuck and failed to do so. You are tasked with providing an answer instead. Here is the agent's memory:
-    post_messages: |-
-        Based on the above, please provide an answer to the following user task:
-        {{task}}
-
-user_prompt: |-
-    You are a cce programming expert tasked with optimizing a cce kernel which is given to you below:
-    ---
-    Task:
-    {ORIGINAL}
-    ---
     

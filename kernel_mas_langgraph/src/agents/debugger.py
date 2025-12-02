@@ -17,6 +17,17 @@ from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
+from kernel_mas_langgraph.src.utils import AgentLogger
+from langgraph.types import Command
+from langchain.messages import ToolMessage
+from langchain.tools import InjectedToolCallId
+from typing import Annotated
+from pydantic import BaseModel, Field
+from langgraph.errors import GraphRecursionError
+
+class ArgsSchema(BaseModel):
+    task: str = Field(..., description="Task description for the agent to complete.")
+    cce_code: str = Field(..., description="The cce kernel to be debugged.")
 
 class Debugger(BaseAgent):
     def __init__(self,
@@ -34,6 +45,7 @@ class Debugger(BaseAgent):
                  debug: bool = False,
                  name: str | None = None,
                  cache: BaseCache | None = None,
+                 **kwargs
                  ):
         super().__init__(
             model=model,
@@ -50,23 +62,55 @@ class Debugger(BaseAgent):
             debug=debug,
             name=name,
             cache=cache,
+            **kwargs
             )
-   
+           
     @property
     def agent_call(self):
-        @tool(name_or_callable="debugger", parse_docstring=True)
-        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime[None, AgentState]) -> str:
+        @tool(name_or_callable="debugger", args_schema=ArgsSchema)
+        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """""This agent is specialized in debugging cce kernel codes. Accepts CCE codes as input and debugs them.
 
-            Args:
-                task: Task description for the agent to complete.
-                cce_code: The cce kernel to be debugged.
             """
-            user_message = f'Task:\n{task}\CCE code:\n{cce_code}'
-            result = self.agent.invoke({
-                "messages": [{"role": "user", "content": user_message}]
-            })
-            return result["messages"][-1].content
+            partition_number = runtime.context.get("partition_number", 0)
+            user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
+            for _ in range(self.num_retries):
+                try:
+                    self.logger.log_task(user_message, self.agent.name)
+                    result = self.agent.invoke({
+                        "messages": [{"role": "user", "content": user_message}]
+                    },
+                    context={"agent": "debugger", "partition_number": partition_number}
+                    )
+                    break
+                except GraphRecursionError:
+                    self.logger.log_error("Reached max recursion limit. Trying again...")
+            else:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content="Agent could not complete its task please try again!",
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "debugged": False,
+                    "fsm_state_transition": -2, # Set optimizer to init state to try a different approach
+                    })
+            
+            final_answer = result["messages"][-1].content
+            is_final_answer = result.get("is_final_answer", False)
+            self.logger.log_final_answer(final_answer, self.agent.name)
+            
+            return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "debugged": is_final_answer,
+                    "is_final_answer": is_final_answer,
+                    })
 
         return wrapped_agent_call
 

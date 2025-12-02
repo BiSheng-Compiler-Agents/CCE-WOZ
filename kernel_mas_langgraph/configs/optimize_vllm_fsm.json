@@ -27,67 +27,88 @@
         "model1": {
             "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1", 
             "openai_api_key": "EMPTY", 
-            "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/", 
             "temperature": 0.7,
             "max_tokens": 10000,
             "top_p": 0.8,
-            "frequency_penalty": 1.05
-        },
-        "model2": {
-            "api_base": "http://ptlabcy01.huawei.com:3260/v1/chat/completions",
-            "max_completion_tokens": 3000,
-            "max_model_len": 32000,
-            "temperature": 0.6,
-            "top_p": 0.95,
-            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Main/"
-        },
-        "model3": {
-            "api_base": "http://ptlabcy01.huawei.com:3261/v1/chat/completions",
-            "max_completion_tokens": 3000,
-            "max_model_len": 32000,
-            "temperature": 0.6,
-            "top_p": 0.95,
-            "model_path": "/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Vector/"
+            "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+            "extra_body": {
+                "top_k": 20,
+                "repetition_penalty": 1.05
+            }
         },
         "tool_call_limit": 10,
         "planning_interval": 10,
         "partition": true,
-        "debug": true,
-        "suppress_notes": true,
-        "include_tool_calls": false,
-        "guided_json": false,
-        "kfold": 1
+        "recursion_limit": 25,
+        "num_retries": 3,
+        "kfold": 0
     },
     "name": "Manager",
+    "class": "Manager",
     "params": {
         "model": {
-            "name": "ChatOpenAI",
+            "name": "Manager Model",
+            "class": "ChatOpenAI",
             "params": "{{ model1 }}"
         },
-        "tools": [],
+        "tools": [
+            {                            
+                "class": "FinalAnswerTool",
+                "params": { 
+                    "cce_flags": "{{ cce_flags }}",
+                    "gpp_flags": "{{ gpp_flags }}"
+                }
+            } 
+        ],
         "middlewares": [
             {
-                "name": "dynamic_system_prompt",
+                "class": "check_final_answer",
+                "params": {}
+            },
+            {
+                "class": "step_counter",
+                "params": {}
+            },
+            {
+                "class": "trim_messages",
+                "params": {}
+            },
+            {
+                
+                "class": "dynamic_system_prompt", 
+                "params": {}
+            },
+            {
+                "class": "Planning",
+                "params": {
+                    "planning_interval": 10,
+                    "prompt_file": "optimize_fsm/translator"
+                }
+            },
+            {
+                "class": "check_agent_output",
                 "params": {}
             }
         ],
         "managed_agents": [
             {
                 "name": "Translator",
+                "class": "Translator",
                 "params": {
                     "model": {
-                        "name": "ChatOpenAI",
+                        "name": "Translator Model",
+                        "class": "ChatOpenAI",
                         "params": "{{ model1 }}"
                     },
                     "tools": [
                         {
-                            "name": "CCECTool",
+                            "class": "CCECTool",
                             "params": { 
                                 "compiler_options" : "{{ cce_flags }}"
                             }
                         },
                         {
-                            "name": "ExampleRetrieverTool",
+                            "class": "ExampleRetrieverTool",
                             "params": { 
                                 "doc_paths": [
                                     "translator_cce_kernels.jsonl"
@@ -98,40 +119,96 @@
                             }
                         },
                         {                            
-                            "name": "InstructionRetrieverTool",
+                            "class": "InstructionRetrieverTool",
                             "params": { 
                                 "tool_call_limit": "{{ tool_call_limit }}",
                                 "doc_path": "scalar_instructions.yaml"
                             }
-                        }              
+                        },
+                        {                            
+                            "class": "FinalAnswerTool",
+                            "params": { 
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}"
+                            }
+                        }                 
                     ],
                     "middlewares": [
                         {
-                            "name": "dynamic_system_prompt",
+                            "class": "check_final_answer",
+                            "params": {}
+                        },
+                        {
+                            "class": "Supervisor",
+                            "params": {
+                                "openai_api_base": "http://ptlabcy01.huawei.com:3260/v1",
+                                "openai_api_key": "EMPTY",
+                                "temperature": 0.6,
+                                "max_tokens": 3000,
+                                "top_p": 0.95,
+                                "model": "/nfs/ptlaby32/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Main/",
+                                "prompt_file": "optimize_fsm/supervisor_translator"
+                            }
+                        },
+                        {
+                            "class": "step_counter",
+                            "params": {}
+                        },
+                        {
+                            "class": "trim_messages",
+                            "params": {}
+                        },
+                        {
+                            "class": "FSM",
+                            "params": {}
+                        },
+                        {
+                            
+                            "class": "dynamic_system_prompt", 
+                            "params": {}
+                        },
+                        {
+                            "class": "Planning",
+                            "params": {
+                                "planning_interval": 10,
+                                "prompt_file": "optimize_fsm/translator"
+                            }
+                        },
+                        {
+                            "class": "check_invalid_tools",
+                            "params": {}
+                        },
+                        {
+                            "class": "check_agent_output",
                             "params": {}
                         }
                     ],
                     "managed_agents": [],
-                    "prompt": "optimize_fsm/translate",
+                    "prompt": "optimize_fsm/translator",
+                    "state_schema": "TranslatorFSM",
+                    "recursion_limit": "{{ recursion_limit }}",
+                    "num_retries":  "{{ num_retries }}",
                     "checkpointer": null
                 }
             },
             {
                 "name": "MemoryTranslator",
+                "class": "MemoryTranslator",
                 "params": {
                     "model": {
-                        "name": "ChatOpenAI",
+                        "name": "MemoryTranslator Model",
+                        "class": "ChatOpenAI",
                         "params": "{{ model1 }}"
                     },
                     "tools": [
                         {
-                            "name": "CCECTool",
+                            "class": "CCECTool",
                             "params": { 
                                 "compiler_options" : "{{ cce_flags }}"
                             }
                         },
                         {
-                            "name": "ExampleRetrieverTool",
+                            "class": "ExampleRetrieverTool",
                             "params": { 
                                 "doc_paths": [
                                     "translator_cce_kernels.jsonl"
@@ -142,34 +219,76 @@
                             }
                         },
                         {                            
-                            "name": "InstructionRetrieverTool",
+                            "class": "InstructionRetrieverTool",
                             "params": { 
                                 "tool_call_limit": "{{ tool_call_limit }}",
                                 "doc_path": "scalar_instructions.yaml"
                             }
-                        }              
+                        },
+                        {                            
+                            "class": "FinalAnswerTool",
+                            "params": { 
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}"
+                            }
+                        }                 
                     ],
-                    "middlewares": [],
+                    "middlewares": [
+                        {
+                            "class": "check_final_answer",
+                            "params": {}
+                        },
+                        {
+                            "class": "step_counter",
+                            "params": {}
+                        },
+                        {
+                            "class": "trim_messages",
+                            "params": {}
+                        },
+                        {
+                            
+                            "class": "dynamic_system_prompt", 
+                            "params": {}
+                        },
+                        {
+                            "class": "Planning",
+                            "params": {
+                                "planning_interval": 10,
+                                "prompt_file": "optimize_fsm/memory_translator"
+                            }
+                        },
+                        {
+                            "class": "check_agent_output",
+                            "params": {}
+                        }
+                    ],
                     "managed_agents": [],
-                    "prompt": "optimize_fsm/memory_translator"
+                    "prompt": "optimize_fsm/memory_translator",
+                    "state_schema": "MemoryTranslatorFSM",
+                    "recursion_limit": "{{ recursion_limit }}",
+                    "num_retries":  "{{ num_retries }}",
+                    "checkpointer": null
                 }
             },
             {
                 "name": "OptimizerManager",
+                "class": "OptimizerManager",
                 "params": {
                     "model": {
-                        "name": "ChatOpenAI",
+                        "name": "OptimizerManager Model",
+                        "class": "ChatOpenAI",
                         "params": "{{ model1 }}"
                     },
                     "tools": [
                         {
-                            "name": "CCECTool",
+                            "class": "CCECTool",
                             "params": { 
                                 "compiler_options" : "{{ cce_flags }}"
                             }
                         },
                         {
-                            "name": "PartitionTool",
+                            "class": "PartitionTool",
                             "params": { 
                                 "compiler_options": "{{ cce_flags }}",
                                 "cover_mode": "max",
@@ -177,28 +296,72 @@
                             }
                         },
                         {
-                            "name": "CombinerTool",
+                            "class": "CombinerTool",
                             "params": {}
-                        }   
+                        },
+                        {                            
+                            "class": "FinalAnswerTool",
+                            "params": { 
+                                "cce_flags": "{{ cce_flags }}",
+                                "gpp_flags": "{{ gpp_flags }}"
+                            }
+                        }        
                     ],
-                    "middlewares": [],
+                    "middlewares": [
+                        {
+                            "class": "check_final_answer",
+                            "params": {}
+                        },
+                        {
+                            "class": "step_counter",
+                            "params": {}
+                        },
+                        {
+                            "class": "trim_messages",
+                            "params": {}
+                        },
+                        {
+                            
+                            "class": "dynamic_system_prompt", 
+                            "params": {}
+                        },
+                        {
+                            "class": "Planning",
+                            "params": {
+                                "planning_interval": 10,
+                                "prompt_file": "optimize_fsm/optimizer_manager"
+                            }
+                        },
+                        {
+                            "class": "InputChecker",
+                            "params": {
+                                "cce_flags": "{{ cce_flags }}"
+                            }
+                        },
+                        {
+                            "class": "check_agent_output",
+                            "params": {}
+                        }
+                    ],
                     "managed_agents": [
                         {
                             "name": "Optimizer",
+                            "class": "Optimizer",
                             "params": {
                                 "model": {
-                                    "name": "ChatOpenAI",
+                                    "name": "Optimizer Model",
+                                    "class": "ChatOpenAI",
                                     "params": "{{ model1 }}"
                                 },
                                 "tools": [
                                     {
-                                        "name": "CCECTool",
+                                        "class": "CCECTool",
                                         "params": { 
                                             "compiler_options": "{{ cce_flags }}"
                                         }
                                     },
                                     {                            
-                                        "name": "ExampleRetrieverTool",
+                                        "class": "ExampleRetrieverTool",
                                         "params": { 
                                             "doc_paths": [
                                                 "optimizer_cce_kernels.jsonl"
@@ -213,29 +376,168 @@
                                         }
                                     },
                                     {                            
-                                        "name": "InstructionRetrieverTool",
+                                        "class": "InstructionRetrieverTool",
                                         "params": { 
                                             "tool_call_limit": "{{ tool_call_limit }}",
                                             "doc_path": "vector_instructions.yaml"
                                         }
                                     },
                                     {                            
-                                        "name": "FileLoadTool",
+                                        "class": "FileLoadTool",
                                         "params": {}
-                                    }                 
+                                    }                  
                                 ],
-                                "middlewares": [],
+                                "middlewares": [
+                                    {
+                                        "class": "check_final_answer",
+                                        "params": {}
+                                    },
+                                    {
+                                        "class": "Supervisor",
+                                        "params": {
+                                            "openai_api_base": "http://ptlabcy01.huawei.com:3261/v1",
+                                            "openai_api_key": "EMPTY",
+                                            "temperature": 0.6,
+                                            "max_tokens": 3000,
+                                            "top_p": 0.95,
+                                            "model": "/nfs/ptlaby32/home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct-Vector/",
+                                            "prompt_file": "optimize_fsm/supervisor_optimizer"
+                                        }
+                                    },
+                                    {
+                                        "class": "step_counter",
+                                        "params": {}
+                                    },
+                                    {
+                                        "class": "trim_messages",
+                                        "params": {}
+                                    },
+                                    {
+                                        "class": "FSM",
+                                        "params": {}
+                                    },
+                                    {
+                                        
+                                        "class": "dynamic_system_prompt", 
+                                        "params": {}
+                                    },
+                                    {
+                                        "class": "Planning",
+                                        "params": {
+                                            "planning_interval": 10,
+                                            "prompt_file": "optimize_fsm/optimizer"
+                                        }
+                                    },
+                                    {
+                                        "class": "check_invalid_tools",
+                                        "params": {}
+                                    },
+                                    {
+                                        "class": "InputChecker",
+                                        "params": {
+                                            "cce_flags": "{{ cce_flags }}"
+                                        }
+                                    },
+                                    {
+                                        "class": "check_agent_output",
+                                        "params": {}
+                                    }
+                                ],
                                 "managed_agents": [
                                     {
-                                        "name": "Debugger",
+                                        "name": "Tester",
+                                        "class": "Tester",
                                         "params": {
                                             "model": {
-                                                "name": "ChatOpenAI",
+                                                "name": "Tester Model",
+                                                "class": "ChatOpenAI",
+                                                "params": "{{ model1 }}"
+                                            },
+                                            "tools": [
+                                                {
+                                                    "class": "CorrectnessTool",
+                                                    "params": {
+                                                        "cce_flags": "{{ cce_flags }}",
+                                                        "gpp_flags": "{{ gpp_flags }}"
+                                                    }
+                                                },
+                                                {                            
+                                                    "class": "HostRetrieverTool",
+                                                    "params": { 
+                                                        "doc_paths": [
+                                                            "debugger_host_codes.jsonl"
+                                                        ],
+                                                        "split": false,
+                                                        "language": "cpp",
+                                                        "retriever": "vector",
+                                                        "chunk_size": 1000,
+                                                        "chunk_overlap": 20,
+                                                        "tool_call_limit": 100,
+                                                        "topk": 1
+                                                    }
+                                                },
+                                                {                            
+                                                    "class": "FileLoadTool",
+                                                    "params": {}
+                                                }   
+                                            ],
+                                            "middlewares": [
+                                                {
+                                                    "class": "check_final_answer",
+                                                    "params": {}
+                                                },
+                                                {
+                                                    "class": "step_counter",
+                                                    "params": {}
+                                                },
+                                                {   
+                                                    "class": "trim_messages",
+                                                    "params": {}
+                                                },
+                                                {
+                                                    
+                                                    "class": "dynamic_system_prompt", 
+                                                    "params": {}
+                                                },
+                                                {
+                                                    "class": "Planning",
+                                                    "params": {
+                                                        "planning_interval": 10,
+                                                        "prompt_file": "optimize_fsm/tester"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "InputChecker",
+                                                    "params": {
+                                                        "cce_flags": "{{ cce_flags }}"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "check_agent_output",
+                                                    "params": {}
+                                                }
+                                            ],
+                                            "managed_agents": [],
+                                            "prompt": "optimize_fsm/tester",
+                                            "state_schema": "TesterFSM",
+                                            "gpp_flags":"{{ gpp_flags }}",
+                                            "recursion_limit": "{{ recursion_limit }}",
+                                            "num_retries":  "{{ num_retries }}",
+                                            "checkpointer": null
+                                        }
+                                    },
+                                    {
+                                        "name": "Debugger",
+                                        "class": "Debugger",
+                                        "params": {
+                                            "model": {
+                                                "name": "Debugger Model",
+                                                "class": "ChatOpenAI",
                                                 "params": "{{ model1 }}"
                                             },
                                             "tools": [
                                                 {                            
-                                                    "name": "ExampleRetrieverTool",
+                                                    "class": "ExampleRetrieverTool",
                                                     "params": { 
                                                         "doc_paths": [
                                                             "optimizer_cce_kernels.jsonl"
@@ -250,35 +552,72 @@
                                                     }
                                                 },
                                                 {                            
-                                                    "name": "InstructionRetrieverTool",
+                                                    "class": "InstructionRetrieverTool",
                                                     "params": { 
                                                         "doc_path": "vector_instructions.yaml"
                                                     }
                                                 },
                                                 {                            
-                                                    "name": "FileLoadTool",
+                                                    "class": "FileLoadTool",
                                                     "params": {}
                                                 }   
                                             ],
-                                            "middlewares": [],
+                                            "middlewares": [
+                                                {
+                                                    "class": "check_final_answer",
+                                                    "params": {}
+                                                },
+                                                {
+                                                    "class": "step_counter",
+                                                    "params": {}
+                                                },
+                                                {
+                                                    "class": "trim_messages",
+                                                    "params": {}
+                                                },
+                                                {
+                                                    
+                                                    "class": "dynamic_system_prompt", 
+                                                    "params": {}
+                                                },
+                                                {
+                                                    "class": "Planning",
+                                                    "params": {
+                                                        "planning_interval": 10,
+                                                        "prompt_file": "optimize_fsm/debugger"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "InputChecker",
+                                                    "params": {
+                                                        "cce_flags": "{{ cce_flags }}"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "check_agent_output",
+                                                    "params": {}
+                                                }
+                                            ],
                                             "managed_agents": [
                                                 {
                                                     "name": "Tester",
+                                                    "class": "Tester",
                                                     "params": {
                                                         "model": {
-                                                            "name": "ChatOpenAI",
+                                                            "name": "Tester Model",
+                                                            "class": "ChatOpenAI",
                                                             "params": "{{ model1 }}"
                                                         },
                                                         "tools": [
                                                             {
-                                                                "name": "CorrectnessTool",
+                                                                "class": "CorrectnessTool",
                                                                 "params": {
                                                                     "cce_flags": "{{ cce_flags }}",
                                                                     "gpp_flags": "{{ gpp_flags }}"
                                                                 }
                                                             },
                                                             {                            
-                                                                "name": "HostRetrieverTool",
+                                                                "class": "HostRetrieverTool",
                                                                 "params": { 
                                                                     "doc_paths": [
                                                                         "debugger_host_codes.jsonl"
@@ -293,30 +632,83 @@
                                                                 }
                                                             },
                                                             {                            
-                                                                "name": "FileLoadTool",
+                                                                "class": "FileLoadTool",
                                                                 "params": {}
                                                             }   
                                                         ],
-                                                        "middlewares": [],
+                                                        "middlewares": [
+                                                            {
+                                                                "class": "check_final_answer",
+                                                                "params": {}
+                                                            },
+                                                            {
+                                                                "class": "step_counter",
+                                                                "params": {}
+                                                            },
+                                                            {   
+                                                                "class": "trim_messages",
+                                                                "params": {}
+                                                            },
+                                                            {
+                                                                
+                                                                "class": "dynamic_system_prompt", 
+                                                                "params": {}
+                                                            },
+                                                            {
+                                                                "class": "Planning",
+                                                                "params": {
+                                                                    "planning_interval": 10,
+                                                                    "prompt_file": "optimize_fsm/tester"
+                                                                }
+                                                            },
+                                                            {
+                                                                "class": "InputChecker",
+                                                                "params": {
+                                                                    "cce_flags": "{{ cce_flags }}"
+                                                                }
+                                                            },
+                                                            {
+                                                                "class": "check_agent_output",
+                                                                "params": {}
+                                                            }
+                                                        ],
                                                         "managed_agents": [],
-                                                        "prompt": "optimize_fsm/tester"
+                                                        "prompt": "optimize_fsm/tester",
+                                                        "state_schema": "TesterFSM",
+                                                        "gpp_flags":"{{ gpp_flags }}",
+                                                        "recursion_limit":"{{ recursion_limit }}",
+                                                        "num_retries":"{{ num_retries }}",
+                                                        "checkpointer": null
                                                     }
                                                 }
                                             ],
-                                            "prompt": "optimize_fsm/debugger"
+                                            "prompt": "optimize_fsm/debugger",
+                                            "state_schema": "DebuggerFSM",
+                                            "recursion_limit":"{{ recursion_limit }}",
+                                            "num_retries":"{{ num_retries }}",
+                                            "checkpointer": null
                                         }
                                     }
                                 ],
-                                "prompt": "optimize_fsm/optimizer"
+                                "prompt": "optimize_fsm/optimizer",
+                                "state_schema": "OptimizerFSM",
+                                "recursion_limit":"{{ recursion_limit }}",
+                                "num_retries":"{{ num_retries }}",
+                                "partition": true,
+                                "checkpointer": null
                             }
                         }
                     ],
                     "prompt": "optimize_fsm/optimizer_manager",
-                    "checkpointer": true
+                    "state_schema": "OptimizerManagerFSM",
+                    "recursion_limit":"{{ recursion_limit }}",
+                    "num_retries":"{{ num_retries }}",
+                    "checkpointer": null
                 }
             }
         ],
         "prompt": "optimize_fsm/manager",
+        "state_schema": "ManagerFSM",
         "checkpointer": "default",
         "store": {
             "dim": 1536,

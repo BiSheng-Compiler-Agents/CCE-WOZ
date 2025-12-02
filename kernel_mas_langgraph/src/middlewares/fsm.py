@@ -1,0 +1,120 @@
+from langchain.agents import AgentState
+from langchain.agents.middleware import before_model, wrap_model_call, ModelRequest, ModelResponse
+from langgraph.runtime import Runtime
+from typing import Any, Callable
+from kernel_mas_langgraph.src.utils import AgentLogger
+from enum import auto, Enum
+from langchain.agents.middleware.types import AgentState, PrivateStateAttr
+from typing import Annotated
+from langchain.agents.middleware.types import AgentMiddleware
+
+class FSMState(AgentState):
+    fsm_state: Annotated[int | None, PrivateStateAttr]
+    fsm_state_transition: Annotated[int | None, PrivateStateAttr]
+    fsm_state_steps: Annotated[int | None, PrivateStateAttr]
+
+class FSMStateTypes(Enum):
+    INIT = auto()
+    COMPILED = auto()
+    TESTED = auto()
+
+FSMCONFIG = {
+    "translator": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.COMPILED
+            },
+            FSMStateTypes.COMPILED: {
+                0: FSMStateTypes.COMPILED,
+                -1: FSMStateTypes.INIT
+            }
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'instruction_retriever'],
+            FSMStateTypes.COMPILED: ['final_answer', 'syntax_verifier', 'example_retriever', 'instruction_retriever']
+        }
+    },
+    "optimizer": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.COMPILED,
+            },
+            FSMStateTypes.COMPILED: {
+                0: FSMStateTypes.COMPILED,
+                1: FSMStateTypes.TESTED,
+                -1: FSMStateTypes.INIT
+            },
+            FSMStateTypes.TESTED: {
+                0: FSMStateTypes.TESTED,
+                -2: FSMStateTypes.INIT
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.COMPILED: ['tester'],
+            FSMStateTypes.TESTED: ['debugger']
+        }
+    }
+}
+
+
+# can use hook_config in before model and after model middlewares to add conditional edges
+# Available: end, tools, model
+# state_schema in these decorators DO NOT overwrite agent's state_schema
+# returning none in these function with stream_mode="values" breaks the flow. Must return dict. 
+# Any state schema defined in middlewares, is added to the global schema and can be accessed anywhere.
+# Any return (key, value) key must be defined somewhere in schemas otherwise it won't persist.
+# Can only jump between nodes in middlewares (not tools) by specifying can_jump_to
+
+class FSM(AgentMiddleware):
+
+    state_schema=FSMState
+
+    def __init__(self, **kwargs):
+
+        self.logger = AgentLogger()
+
+    def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any]:
+        """Update states of agents before sending model requests"""
+
+        fsm_state = state.get("fsm_state", FSMStateTypes.INIT)
+        fsm_state_transition = state.get("fsm_state_transition", 0)
+        fsm_state_steps = state.get("fsm_state_steps", -1)
+        agent = runtime.context["agent"]
+
+        agent_fsm_config = FSMCONFIG.get(agent, None)
+        if agent_fsm_config:
+            agent_fsm_config_transitions = agent_fsm_config["transitions"][fsm_state]
+            if not agent_fsm_config_transitions.get(fsm_state_transition, None):
+                raise ValueError(f"Unknown transition in state {fsm_state}: {fsm_state_transition}")
+            new_fsm_state = agent_fsm_config_transitions[fsm_state_transition]
+            if new_fsm_state != fsm_state:
+                fsm_state = new_fsm_state
+                fsm_state_transition = 0
+                fsm_state_steps = 0
+
+        fsm_state_steps += 1
+        self.logger.log(f"Number of steps spent in state {fsm_state.name}: {fsm_state_steps}")
+
+        # Must return values in order to update them, overwriting them inside function does not change values in schema
+        return {"fsm_state": fsm_state, "fsm_state_transition": fsm_state_transition, "fsm_state_steps": fsm_state_steps}
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelResponse:
+        """Middleware to select relevant tools based on state/context."""
+        # Select a small, relevant subset of tools based on state/context
+
+        agent = request.runtime.context["agent"]
+        fsm_state = request.state['fsm_state']
+        relevant_tools = request.tools
+        agent_fsm_config = FSMCONFIG.get(agent, None)
+        if agent_fsm_config:
+            valid_tools = agent_fsm_config["valid_tools"][fsm_state]
+            relevant_tools = list(filter(lambda x: x.name in valid_tools, request.tools))
+
+        return handler(request.override(tools=relevant_tools))
