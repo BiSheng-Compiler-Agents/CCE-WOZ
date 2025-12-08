@@ -1,21 +1,24 @@
+//----------- Host code -----------
+#include <random>
+
 // define grid_dim
-#define M 200
-#define BLOCK_SIZE 200
-#define grid_dim ((M + BLOCK_SIZE - 1) / BLOCK_SIZE)
+#define grid_dim 1
 
 // initialize function
 std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, uint32_t, uint32_t> initialize()
 {
-    uint32_t n_elements = M;
-    uint32_t block_size = BLOCK_SIZE;
+    uint32_t n_elements = 64;
+    uint32_t block_size = 64;
     std::vector<float> x_ptr(n_elements);
     std::vector<float> y_ptr(n_elements);
     std::vector<float> output_ptr(n_elements);
+    std::mt19937 rng(std::random_device{}());
+    std::uniform_real_distribution<float> dist(0.0f, 1.0f);
 
     // Initialize matrices A and B with some values
     for (uint32_t i = 0; i < n_elements; i++) {
-        x_ptr[i] = i + 1;
-        y_ptr[i] = i + 1;
+        x_ptr[i] = dist(rng);;
+        y_ptr[i] = dist(rng);;
         output_ptr[i] = 0.0;
     }
 
@@ -31,18 +34,18 @@ void cpu_reference(std::vector<float>& x_ptr, std::vector<float>& y_ptr, std::ve
     }
 }
 
-// cce code
+//----------- cce code -----------
 #define VL_t (256 / sizeof(float))
  
-extern "C" __global__[aicore] void add_kernel(__gm__ float *x_ptr, __gm__ float *y_ptr, __gm__ float *output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE) // observe the argument order
+extern "C" __global__[aicore] void add_kernel(__gm__ float *x_ptr, __gm__ float *y_ptr, __gm__ float *output_ptr, uint64_t n_elements, uint64_t block_size) // observe the argument order
 {
     uint64_t pid = block_idx;
-    uint64_t block_start = pid * BLOCK_SIZE;
-    uint64_t num_elements_to_process = min(BLOCK_SIZE, n_elements - block_start);
+    uint64_t block_start = pid * block_size;
+    uint64_t num_elements_to_process = min(block_size, n_elements - block_start);
 
     __ubuf__ float *x_ubuf = (__ubuf__ float *)get_imm(0);
-    __ubuf__ float *y_ubuf = (__ubuf__ float *)get_imm(BLOCK_SIZE * sizeof(float));
-    __ubuf__ float *output_ubuf = (__ubuf__ float *)get_imm(2 * BLOCK_SIZE * sizeof(float));
+    __ubuf__ float *y_ubuf = (__ubuf__ float *)get_imm(block_size * sizeof(float));
+    __ubuf__ float *output_ubuf = (__ubuf__ float *)get_imm(2 * block_size * sizeof(float));
 
     copy_gm_to_ubuf(x_ubuf, x_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
     copy_gm_to_ubuf(y_ubuf, y_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);

@@ -41,7 +41,7 @@
         "partition": true,
         "recursion_limit": 25,
         "num_retries": 3,
-        "kfold": 0
+        "kfold": 1
     },
     "name": "Manager",
     "class": "Manager",
@@ -51,15 +51,7 @@
             "class": "ChatOpenAI",
             "params": "{{ model1 }}"
         },
-        "tools": [
-            {                            
-                "class": "FinalAnswerTool",
-                "params": { 
-                    "cce_flags": "{{ cce_flags }}",
-                    "gpp_flags": "{{ gpp_flags }}"
-                }
-            } 
-        ],
+        "tools": [],
         "middlewares": [
             {
                 "class": "check_final_answer",
@@ -74,6 +66,10 @@
                 "params": {}
             },
             {
+                "class": "FSM",
+                "params": {}
+            },
+            {
                 
                 "class": "dynamic_system_prompt", 
                 "params": {}
@@ -82,7 +78,7 @@
                 "class": "Planning",
                 "params": {
                     "planning_interval": 10,
-                    "prompt_file": "optimize_fsm/translator"
+                    "prompt_file": "optimize_fsm/manager"
                 }
             },
             {
@@ -458,7 +454,8 @@
                                                     "class": "CorrectnessTool",
                                                     "params": {
                                                         "cce_flags": "{{ cce_flags }}",
-                                                        "gpp_flags": "{{ gpp_flags }}"
+                                                        "gpp_flags": "{{ gpp_flags }}",
+                                                        "epsilon": 1e-1
                                                     }
                                                 },
                                                 {                            
@@ -521,6 +518,7 @@
                                             "prompt": "optimize_fsm/tester",
                                             "state_schema": "TesterFSM",
                                             "gpp_flags":"{{ gpp_flags }}",
+                                            "cce_flags": "{{ cce_flags }}",
                                             "recursion_limit": "{{ recursion_limit }}",
                                             "num_retries":  "{{ num_retries }}",
                                             "checkpointer": null
@@ -613,7 +611,8 @@
                                                                 "class": "CorrectnessTool",
                                                                 "params": {
                                                                     "cce_flags": "{{ cce_flags }}",
-                                                                    "gpp_flags": "{{ gpp_flags }}"
+                                                                    "gpp_flags": "{{ gpp_flags }}",
+                                                                    "epsilon": 1e-1
                                                                 }
                                                             },
                                                             {                            
@@ -676,6 +675,7 @@
                                                         "prompt": "optimize_fsm/tester",
                                                         "state_schema": "TesterFSM",
                                                         "gpp_flags":"{{ gpp_flags }}",
+                                                        "cce_flags": "{{ cce_flags }}",
                                                         "recursion_limit":"{{ recursion_limit }}",
                                                         "num_retries":"{{ num_retries }}",
                                                         "checkpointer": null

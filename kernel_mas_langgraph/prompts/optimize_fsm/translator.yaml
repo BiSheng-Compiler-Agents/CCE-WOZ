@@ -65,7 +65,8 @@ system_prompt_init: |-
     35. Define your own approximations for `tl.log` and `tl.exp` if the output of kernel constantly mismatches the expected output of the kernel.
     You can get the current implementation of `scalar_expf` and `scalar_logf` using `instruction_retriever` tool. 
     36. The function `tl.where(condition, x, y)` returns y if condition is False and returns x if condition is True.
-
+    37. Offsets in get_imm functions MUST NOT exceed 256KB. 
+   
     If you fail to follow any of the rules, the answer will be considered invalid.
 
     You should pay attention to every detail in the example kernels you retrieve using `example_retriever` tool including but not limited to:

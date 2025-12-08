@@ -28,7 +28,7 @@ class CombinerTool(BaseTool):
         kernel_path = os.path.dirname(self.kernel_path)
         path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path)
         optimizer_file_names = f'{kernel_name}_partition_*_optimizer.cce' 
-        translator_file_name = f'{kernel_name}_translator.cce' 
+        translator_file_name = f'{kernel_name}_memory_translator.cce' 
         if not os.path.isfile(os.path.join(path, translator_file_name)):
             message = dedent(f'''
                              Could not find translator agent's output file with name {translator_file_name}!
@@ -77,8 +77,8 @@ class CombinerTool(BaseTool):
             with open(os.path.join(path, f), 'r') as f:
                 vector_partition_code = f.read()
 
-            vec_scope = re.search(r'__VEC_SCOPE__\s*\{', vector_partition_code)
-            if not vec_scope:
+            num_vec_scopes = len(re.findall(r'__VEC_SCOPE__\s*\{', vector_partition_code))
+            if num_vec_scopes == 0:
                 message = dedent(f'''
                     Could not find any __VEC_SCOPE__ in Partition_{i}!
                     Ask `optimizer` agent to optimize this partition before calling the `combiner` tool!      
@@ -86,19 +86,27 @@ class CombinerTool(BaseTool):
 
                 return message
             
-            s, e = vec_scope.span(0)
-            vec_scope_code = vector_partition_code[s:e]
-            s += len(vec_scope_code)
-            open_count = 1
-            close_count = 0
-            while open_count != close_count:
-                if vector_partition_code[e] == '}':
-                    close_count += 1
-                elif vector_partition_code[e] == '{':
-                    open_count += 1
-                e += 1
+            # extract __VEC_SCOPE__ 
+            vec_scope_code = ""
+            start = 0
+            while num_vec_scopes > 0:
+                code_segment = vector_partition_code[start:]
+                vec_scope = re.search(r'__VEC_SCOPE__\s*\{', code_segment)
+                s, e = vec_scope.span(0)
+                vec_scope_code += '\n' + code_segment[s:e]
+                s += len(code_segment[s:e])
+                open_count = 1
+                close_count = 0
+                while open_count != close_count:
+                    if code_segment[e] == '}':
+                        close_count += 1
+                    elif code_segment[e] == '{':
+                        open_count += 1
+                    e += 1
 
-            vec_scope_code += textwrap.dedent(vector_partition_code[s:e])
+                start = e
+                num_vec_scopes -= 1
+                vec_scope_code += textwrap.dedent(code_segment[s:e])
         
             before_partition = vectorized_code[:startline]
             partition = vectorized_code[startline:endline]
@@ -130,6 +138,6 @@ class CombinerTool(BaseTool):
 
 if __name__ == "__main__":
       
-    combinator = CombinerTool(kernel_path='Triton_kernels/01-vector-add/01-vector-add-kernel.py', experiment='test')
+    combinator = CombinerTool(kernel_path='Triton_kernels/02-fused-softmax/02-fused-softmax.py', experiment='test')
     code = combinator._combine()
     print(code)

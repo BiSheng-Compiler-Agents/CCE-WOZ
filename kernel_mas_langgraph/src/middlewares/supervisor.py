@@ -39,7 +39,6 @@ class Supervisor(AgentMiddleware):
         temperature: float = 0.7,
         max_tokens: int = 10000,
         top_p: float = 0.8,
-        frequency_penalty: float = 1.05,
         prompt_file: str = None,
         **kwargs
     ) -> None:
@@ -56,7 +55,6 @@ class Supervisor(AgentMiddleware):
                                      temperature=temperature,
                                      max_tokens=max_tokens,
                                      top_p=top_p,
-                                     frequency_penalty=frequency_penalty
                                      )
 
     def before_model(

@@ -1,6 +1,6 @@
 import sys
 sys.path.insert(0, '.')
-from kernel_mas import KERNEL_PATH, DATABASE_PATH
+from kernel_mas_langgraph import KERNEL_PATH, DATABASE_PATH
 import os
 import glob
 from argparse import ArgumentParser

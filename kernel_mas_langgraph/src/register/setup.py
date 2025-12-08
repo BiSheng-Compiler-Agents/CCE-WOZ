@@ -228,9 +228,9 @@ class AgentFactory:
 
     def _register_checkpointer(self, checkpoint_config: str | bool | None = None):
         """
-        - True enables persistent checkpointing for this subgraph. (used for subgraphs. for parents must pass the InMemorySaver)
+        - True enables persistent checkpointing for this subgraph. (Same behaviour as the InMemorySaver)
         - False disables checkpointing, even if the parent graph has a checkpointer.
-        - None inherits checkpointer from the parent graph.
+        - None inherits checkpointer from the parent graph. Or use system checkpointer e.g. LangSmith
         """
         if isinstance(checkpoint_config, str):
             return InMemorySaver()

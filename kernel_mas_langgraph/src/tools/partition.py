@@ -30,7 +30,7 @@ from kernel_mas_langgraph.src.tools import BaseTool
 logger = get_logger(__name__, enable_console=True)
 
 class PartitionTool(BaseTool):
-    def __init__(self, compiler_options: Dict, cover_mode: str, max_size: int = -1,
+    def __init__(self, compiler_options: Dict, cover_mode: str, min_size: int = -1,
                 kernel_path: str = None, experiment: str = None,
                 kfold: int = 0,
                 **kwargs):
@@ -44,7 +44,7 @@ class PartitionTool(BaseTool):
         self.cover_mode = cover_mode
         self.kernel_path = kernel_path
         self.experiment = experiment
-        self.max_size = max_size
+        self.min_size = min_size
         self.kfold = kfold
         self.tsp_tool = TSPTool(language='cpp',
                                 partition_type="query",
@@ -59,7 +59,6 @@ class PartitionTool(BaseTool):
 
         # Write code into a cce file in a temporary directory
         temp_path = tempfile.mkdtemp(prefix="partitioner_", dir="/tmp")
-        os.makedirs(temp_path, exist_ok=True)
 
         # Write code into a cce file in a temporary directory
         cce_file = os.path.join(temp_path, f'partition_{int(time.time())}_{os.getpid()}.cce')
@@ -78,15 +77,20 @@ class PartitionTool(BaseTool):
                 partitions.append((f, s, e))
             else:
                 if flag:
-                    return "More than one global function found inside the code!"
+                    return "More than one entry function found inside the code!"
                 else:
                     flag = True
 
         # Compile the file
         try:
-            partitions_global_temp = PartitionTool.partition(cce_file, 
+            partitions_global_temp, compile_result = PartitionTool.partition(cce_file, 
                                                             self.cover_mode, self.kfold,
                                                             **(self.compiler_options or {}))
+
+            # compilation failed
+            if compile_result:
+                return compile_result
+
         except Exception as e:
             raise Exception(e)
         finally:
@@ -100,14 +104,14 @@ class PartitionTool(BaseTool):
                 filtered_partitions_global_temp.append((p, s, e))
 
         partitions_global = []
-        if self.max_size != -1:
+        if self.min_size != -1:
             while filtered_partitions_global_temp:
                 temp_array = []
                 len_elements = 0
                 code, start, end = filtered_partitions_global_temp.pop()
                 temp_array.append(code)
                 len_elements += len(code)
-                while filtered_partitions_global_temp and len_elements + len(filtered_partitions_global_temp[-1][0]) <= self.max_size:
+                while filtered_partitions_global_temp and len_elements + len(filtered_partitions_global_temp[-1][0]) <= self.min_size:
                     code, s, e = filtered_partitions_global_temp.pop()
                     start = min(start, s)
                     end = max(end, e)
@@ -158,7 +162,7 @@ class PartitionTool(BaseTool):
             unit = child_dict.get("unit")
             children_children = child_dict.get("children", None) 
             children_children_partitions = None
-            if children_children and len(children_children) > 1:
+            if children_children:
                 children_children_partitions = PartitionTool._process_children(cce_code_lines,
                                                                                children_children, 
                                                                                partition_json,
@@ -261,7 +265,7 @@ class PartitionTool(BaseTool):
             unit = value.get("unit")
             children = value.get("children", None)
             children_partitions = None
-            if children and len(children) > 1:
+            if children:
                 # assuming last children is the body of loops and conditions
                 children_partitions = PartitionTool._process_children(cce_code_lines, children, partition_json, offset)
             min_line = min(min_line, start_line - offset)
@@ -331,7 +335,7 @@ class PartitionTool(BaseTool):
         }
 
         if not compile_result['status']:
-            return compile_result['compiler_stderr']
+            return None, compile_result['compiler_stderr']
 
         logger.info(f'Compiling file: {cce_file} successfully completed.')
         with open(json_path, 'r') as f:
@@ -351,7 +355,7 @@ class PartitionTool(BaseTool):
         else:
             raise NotImplementedError
 
-        return partitions
+        return partitions, None
     
     @property
     def tool_call(self):
@@ -396,7 +400,6 @@ class TSPTool(BaseTool):
                 query_type: str = "function",
                 kernel_path: str = None, experiment: str = None,
                 **kwargs):
-        super().__init__(**kwargs)
         self.language = language
         self.max_length = max_length
         if query_type not in TSPTool.QUERIES.keys():
@@ -554,9 +557,9 @@ class TSPTool(BaseTool):
 
 if __name__ == "__main__":
     from argparse import ArgumentParser
-    from kernel_mas import DATASET_PATH
+    from kernel_mas_langgraph import DATASET_PATH
     parser = ArgumentParser()
-    parser.add_argument('--kernel', required=False, default="test_partition.cce", type=str, help="Path to the cce kernel source code to partition.")
+    parser.add_argument('--kernel', required=False, default="02-fused-softmax_memory_translator.cce", type=str, help="Path to the cce kernel source code to partition.")
     args = parser.parse_args()
 
     cce_flags = {
@@ -568,7 +571,10 @@ if __name__ == "__main__":
         "--cce-auto-sync",
         "-mllvm", "-api-deps-filter"],
         "includes": ["/usr/include/c++/12",
-        "/usr/include/x86_64-linux-gnu/c++/12"]
+        "/usr/include/x86_64-linux-gnu/c++/12"],
+        "custom_includes": ["scalar_cce_kernels/expf.cce",
+            "scalar_cce_kernels/exp2f.cce",
+            "scalar_cce_kernels/logf.cce"]
     }
     tsp = TSPTool(language='cpp', partition_type="maxsize", query_type="forloop",
                   save_partitions=True,
@@ -584,8 +590,8 @@ if __name__ == "__main__":
     os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
     partitioner = PartitionTool(compiler_options=cce_flags, cover_mode='max', kfold=1,
                                 kernel_path=args.kernel,
-                                max_size=1,
-                                experiment='test_1')
-    partitions = partitioner(kernel)
+                                min_size=1,
+                                experiment='test3')
+    partitions = partitioner._run_partition(kernel)
     print(partitions)
     

@@ -57,7 +57,7 @@ system_prompt_init: |-
             ```Right
             __ubuf__ float* arr2 = (__ubuf__ float*)get_imm(1 * elements_to_process * sizeof(float)); // elements_to_process depends on the kernel input and tiling strategy
             ```
-    6. Compile your code with the `syntax_verifier_tool`. Return your answer with the `final_answer` tool.
+    6. Compile your code with the `syntax_verifier` tool. Return the compiled cce code with the `final_answer` tool to check for its correctness.
 
     Here are the additional rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.
@@ -65,6 +65,7 @@ system_prompt_init: |-
     3. Call a tool only when needed: do not call the searcfh agent if you do not need information, try to solve the task yourself.
     If no tool call is needed, use final_answer tool to return your answer.
     4. Never re-do a tool call that you previously did with the exact same parameters.
+    5. Offsets in get_imm functions MUST NOT exceed 256KB. 
 
     If you fail to follow any of the rules, the answer will be considered invalid.
 

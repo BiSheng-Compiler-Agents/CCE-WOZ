@@ -69,11 +69,11 @@ class Debugger(BaseAgent):
     def agent_call(self):
         @tool(name_or_callable="debugger", args_schema=ArgsSchema)
         def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
-            """""This agent is specialized in debugging cce kernel codes. Accepts CCE codes as input and debugs them.
+            """This agent is specialized in debugging cce kernel codes. Accepts CCE codes as input and debugs them.
 
             """
             partition_number = runtime.context.get("partition_number", 0)
-            user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
+            user_message = f'Task:\n{task}\nCCE code to be debugged:\n{cce_code}'
             for _ in range(self.num_retries):
                 try:
                     self.logger.log_task(user_message, self.agent.name)

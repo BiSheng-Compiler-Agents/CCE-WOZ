@@ -119,6 +119,7 @@ class OptimizerManager(BaseAgent):
                             )
                         ],
                     "optimized": is_final_answer,
+                    "is_final_answer": is_final_answer,
                     })
 
         return wrapped_agent_call

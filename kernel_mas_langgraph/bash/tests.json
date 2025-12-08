@@ -1,0 +1,8 @@
+{
+    "config": "optimize_vllm_fsm",
+    "kernels": [
+        "Triton_kernels/02-fused-softmax/02-fused-softmax.py"
+    ],
+    "repeat": 1,
+    "experiment": "test_fs"
+}

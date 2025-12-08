@@ -123,6 +123,7 @@ class Translator(BaseAgent):
                             )
                         ],
                     "translated": is_final_answer,
+                    "fsm_state_transition": 1 if is_final_answer else 0
                     })
 
         return wrapped_agent_call

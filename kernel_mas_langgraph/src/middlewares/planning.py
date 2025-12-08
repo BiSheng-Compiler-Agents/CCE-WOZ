@@ -50,6 +50,7 @@ class Planning(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], ModelResponse],
     ) -> ModelCallResult:
+        # Can possibly set parallel_tool_calls to False by overriding model_settings in ModelRequest
         if self.planning_interval:
             step = request.state.get("step", 0)
             if step == 0:

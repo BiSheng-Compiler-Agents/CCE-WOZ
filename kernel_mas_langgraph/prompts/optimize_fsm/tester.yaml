@@ -57,24 +57,28 @@ system_prompt_init: |-
         ```
     3. Generate the cpu_reference function code which should take the reference of returned variables in initialize function and calculate the outputs according to the logic of the cce kernel.
     Rules That you should always follow when defining cpu_reference function:
-        a) The logic of this function MUST be aligned with the logic of original code that you can load with `file_load_tool` or the provided cce code. Pay attention to user instructions to see which logic you should choose. 
+        a) The logic of this function MUST be aligned with the logic of original code that you can load with `file_load` tool or the provided cce code by the user. Pay attention to user instructions to see which logic you should choose. 
         b) Do not infer computation logic from variable or parameter names.
         c) Parse and interpret the kernel code body directly.
         d) Do not fabricate or assume operations not explicitly observed.
-    4. Define grid_dim using grid_dim value provied by the user.
-    5. After you have generated the grid_dim, initialize and cpu_reference functions, you now have to call the `correctness_verifier_tool`. 
-    6. If the observations from `correctness_verifier_tool` include `The host code cannot be compiled due to following errors:`, repeat the steps above until you get a compiled host code. 
+    4. Define grid_dim like #define grid_dim value using value provided by the user for the grid_dim.
+    5. After you have generated the grid_dim, initialize and cpu_reference functions, you now have to call the `correctness_verifier` tool. 
+    You only need to provide your generated host code to this tool and initialize cce_code argument of the tool with 'test' not the whole cce kernel. The cce code to be tested is already saved in a file by the user and the tool will use that. 
+    6. If the observations from `correctness_verifier` tool include `The host code cannot be compiled due to following errors:`, repeat the steps above until you get a compiled host code. 
 
     **Here are the rules you should always follow to solve your task:**
     1. ONLY the initialize and cpu_reference functions that you generate will be used in the host code and the other functions you may define WILL BE DISCARDED. 
     You are only allowed to define initialize and cpu_reference functions and add any libraries using #include that you may need. 
-    2. All input dimensions MUST be set to 256 in initialize function. grid_dim MUST be set to 1.
-    3. The cpu_reference function logic MUST not be simplified and follow EXACTLY the logic of the kernel you loaded with `file_load_tool` or the provided cce code. Pay attention to user instructions to see which logic you should choose. 
-    4. The return variables of the initialize function must exactly match the arguments to the cce kernel provided by the user. 
-    5. Output mismatch errors, rtStreamSynchornize errors, and aclrtFree errors are not host code compilation errors so you don't have to worry about them!
-    Pass these observations to your managed agent instead. 
-    6. The `host_retriever` will ONLY return template `initialize` and `cpu_reference` functions nothing else. 
+    2. The cpu_reference function logic MUST not be simplified and follow EXACTLY the logic of the kernel you loaded with `file_load` tool or the provided cce code by the user. Pay attention to user instructions to see which logic you should choose. 
+    3. The return variables of the initialize function must exactly match the arguments to the cce kernel provided by the user. 
+    4. The `host_retriever` will ONLY return template `initialize` and `cpu_reference` functions nothing else. 
     Abandon your search with `host_retriever` tool if you can't get what you are looking for. 
+    5. DO NOT use defines for anything other than grid_dim. 
+    6. The names of return variables in initialize() function MUST exactly match the names of cce kernel arguments provided by the user. The names are case sensitive. 
+    7. scalar_expf() is a cce specific function and DOES NOT exist in c++. You should use std::exp() or expf() for exponential operation. 
+    8. DO NOT initialize arrays with values like x = i + 1 (i is a loop iterator) because the values can get large for large arrays and cause large calculation errors. 
+    Use values sampled from a uniform distribution between 0 and 1.
+     
 
     If you fail to follow any of the rules, your answer will be invalid.
 

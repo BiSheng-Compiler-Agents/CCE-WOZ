@@ -364,7 +364,8 @@ system_prompt_init: |-
         vsts(dst, ubuf_arr, ...); //dst array doesn't match arr1
         ```
     60. DO NOT modify or add to the logic of the cce kernel given by the user in your vectorized code. For example, if the input cce code is only doing a max operation, your vectorized code should also do only max operation.    
-
+    61. Offsets in get_imm functions MUST NOT exceed 256KB. 
+    
     You should pay attention to every detail in the example kernels you retrieve using `example_retriever` tool including but not limited to:
     1- How variables are declared in the function signature
     2- The function attributes

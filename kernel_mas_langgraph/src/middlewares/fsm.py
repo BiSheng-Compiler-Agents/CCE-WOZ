@@ -17,8 +17,31 @@ class FSMStateTypes(Enum):
     INIT = auto()
     COMPILED = auto()
     TESTED = auto()
+    TRANSLATED = auto()
+    MEMORY_TRANSLATED = auto()
+    OPTIMIZED = auto()
 
 FSMCONFIG = {
+    "manager": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.TRANSLATED,
+            },
+            FSMStateTypes.TRANSLATED: {
+                0: FSMStateTypes.TRANSLATED,
+                1: FSMStateTypes.MEMORY_TRANSLATED,
+            },
+            FSMStateTypes.MEMORY_TRANSLATED: {
+                0: FSMStateTypes.MEMORY_TRANSLATED,
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['translator', 'optimizer_manager'],
+            FSMStateTypes.TRANSLATED: ['memory_translator'],
+            FSMStateTypes.MEMORY_TRANSLATED: ['optimizer_manager']
+        }
+    },
     "translator": {
         "transitions": {
             FSMStateTypes.INIT: {
@@ -32,7 +55,7 @@ FSMCONFIG = {
         },
         "valid_tools": {
             FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'instruction_retriever'],
-            FSMStateTypes.COMPILED: ['final_answer', 'syntax_verifier', 'example_retriever', 'instruction_retriever']
+            FSMStateTypes.COMPILED: ['final_answer', 'example_retriever', 'instruction_retriever']
         }
     },
     "optimizer": {

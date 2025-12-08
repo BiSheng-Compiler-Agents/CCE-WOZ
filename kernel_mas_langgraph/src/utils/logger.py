@@ -17,6 +17,7 @@ from rich.text import Text
 from rich.tree import Tree
 import json
 import re
+from graphviz import Digraph
 
 def set_logger(dirname: str, name:str, level=logging.INFO) -> None:
     """
@@ -85,60 +86,12 @@ class AgentLogger:
             self.console.print(*args, **kwargs)
 
     def log_error(self, error_message: str) -> None:
-        self.log(error_message, style="bold red", level=LogLevel.ERROR)
-
-    def log_markdown(self, content: str, title: str | None = None, level=LogLevel.INFO, style="yellow") -> None:
-        markdown_content = Syntax(
-            content,
-            lexer="markdown",
-            theme="github-dark",
-            word_wrap=True,
-        )
-        if title:
-            self.log(
-                Group(
-                    Rule(
-                        "[bold italic]" + title,
-                        align="left",
-                        style=style,
-                    ),
-                    markdown_content,
-                ),
-                level=level,
-            )
-        else:
-            self.log(markdown_content, level=level)
-
-    def log_code(self, title: str, content: str, level: int = LogLevel.INFO) -> None:
-        self.log(
-            Panel(
-                Syntax(
-                    content,
-                    lexer="python",
-                    theme="monokai",
-                    word_wrap=True,
-                ),
-                title="[bold]" + title,
-                title_align="left",
-                box=box.HORIZONTALS,
-            ),
-            level=level,
-        )
-
-    def log_rule(self, title: str, level: int = LogLevel.INFO) -> None:
-        self.log(
-            Rule(
-                "[bold]" + title,
-                characters="━",
-                style="yellow",
-            ),
-            level=LogLevel.INFO,
-        )
+        self.log(escape_code_brackets(error_message), style="bold red", level=LogLevel.ERROR)
 
     def log_task(self, content: str, title: str, level: LogLevel = LogLevel.INFO) -> None:
         self.log(
             Panel(
-                f"\n[bold]{content}\n",
+                f"\n[bold]{escape_code_brackets(content)}\n",
                 title=f"[bold]New run - {title}",
                 subtitle=None,
                 border_style="yellow",
@@ -147,14 +100,17 @@ class AgentLogger:
             level=level,
         )
 
-    def log_raw_messages(self, messages: list[dict], level: LogLevel = LogLevel.DEBUG) -> None:
-        messages_as_string = "\n".join([json.dumps(dict(message), indent=4) for message in messages])
+    def log_human_messages(self, content: str, level: LogLevel = LogLevel.INFO) -> None:
+        match = re.search(r'=+\s+Human\s+Message\s+=+', content)
+        if match:
+            _, end = match.span(0)
+            content = content[end:]
         self.log(
-            Syntax(
-                messages_as_string,
-                lexer="markdown",
-                theme="github-dark",
-                word_wrap=True,
+            Panel(
+                f"\n[bold]{escape_code_brackets(content)}\n",
+                title=f"[bold]Human Message",
+                subtitle=None,
+                subtitle_align="left",
             ),
             level=level,
         )
@@ -170,7 +126,7 @@ class AgentLogger:
         subtitle = f'Input tokens: {input_tokens} - Output tokens: {output_tokens} - Total tokens: {total_tokens}'
         self.log(
             Panel(
-                f"\n{content}\n",
+                f"\n{escape_code_brackets(content)}\n",
                 title="[bold]AI Message",
                 subtitle=subtitle,
                 border_style="green",
@@ -186,7 +142,7 @@ class AgentLogger:
             content = content[end:]
         self.log(
             Panel(
-                f"\n{content}\n",
+                f"\n{escape_code_brackets(content)}\n",
                 title="[bold]Tool Message",
                 border_style="cyan",
             ),
@@ -196,9 +152,55 @@ class AgentLogger:
     def log_final_answer(self, content: str, title: str, level: LogLevel = LogLevel.INFO) -> None:
         self.log(
             Panel(
-                f"\n{content}\n",
+                f"\n{escape_code_brackets(content)}\n",
                 title=f"[bold]Final Answer - {title}",
                 border_style="magenta",
             ),
             level=level,
         )
+
+    def visualize_agent_system(self, root_agent_config: dict, dot=None):
+        if dot is None:
+            dot = Digraph(comment="Multi-Agent System")
+            dot.attr(rankdir='LR')
+
+        # Add the root agent node
+        root_agent_name = root_agent_config["class"]
+        root_agent_args = root_agent_config.get("params", {})
+        agent_id = str(id(root_agent_config))  # unique per agent config dict
+        dot.node(agent_id, f"Agent: {root_agent_name}", shape="box", style="filled", color="lightblue")
+
+        # Add tools
+        tools = root_agent_args.get("tools", [])
+        for tool in tools:
+            tool_name = tool.get("class", "UnknownTool")
+            tool_id = str(id(tool))
+            dot.node(tool_id,
+                    f"Tool: {tool_name}",
+                    shape="ellipse", 
+                    style="filled", 
+                    color="darkorange", 
+                    fillcolor="orange"
+                    )
+            dot.edge(agent_id, tool_id, label="calls")
+
+        # Add subagents
+        managed_agents = root_agent_args.get("managed_agents", [])
+        for managed in managed_agents:
+            sub_agent_name = managed.get("class", "SubAgent")
+            sub_agent_id = str(id(managed))
+
+            # Create a subgraph for the subagent
+            with dot.subgraph(name=f"cluster_{sub_agent_id}") as sa:
+                # sa.attr(label=sub_agent_name, style='dashed', color='lightgreen')
+                sa.attr(label=sub_agent_name,
+                        style='filled',
+                        fillcolor='#90EE9030', 
+                        color='darkgreen'
+                        )
+                self.visualize_agent_system(managed, dot=sa)
+            
+            # Connect parent agent to sub-agent cluster root node
+            dot.edge(agent_id, sub_agent_id, label="calls")
+
+        return dot

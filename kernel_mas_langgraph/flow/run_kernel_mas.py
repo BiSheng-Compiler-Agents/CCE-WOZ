@@ -12,7 +12,7 @@ from kernel_mas_langgraph.src.utils import set_logger, check_env, check_config, 
 from kernel_mas_langgraph.src.register import AgentFactory
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.runnables import RunnableConfig
-from langchain.messages import AIMessage
+from langchain.messages import HumanMessage
 from argparse import ArgumentParser
 import json
 from phoenix.otel import register
@@ -22,6 +22,8 @@ from jinja2 import Template
 from pathlib import Path
 import uuid
 from langmem import create_manage_memory_tool, create_search_memory_tool, create_prompt_optimizer
+from langgraph.pregel import Pregel
+
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -61,6 +63,8 @@ def main(args):
 
     # Create MAS
     factory = AgentFactory()
+    graph = agent_logger.visualize_agent_system(config)
+    graph.render("multi_agent_graph", format="png")
     _, agent, user_prompt = factory.create_agent(config, args)
 
     # read kernel
@@ -79,8 +83,9 @@ def main(args):
     for namespace, step in agent.stream(  
         {"messages": {"role": "user", "content": user_prompt}},
         config,
-        context={"agent": agent.name},
+        context={"agent": agent.name.lower()},
         subgraphs=True,
+        stream_mode="updates"
         ):
         for update in step.values():
             if update:
@@ -94,6 +99,11 @@ def main(args):
                         )
                     elif message.type == "tool":
                         agent_logger.log_tool_messages(
+                            message.pretty_repr(),
+                            level=LogLevel.INFO,
+                        )
+                    elif message.type == "human":
+                        agent_logger.log_human_messages(
                             message.pretty_repr(),
                             level=LogLevel.INFO,
                         )

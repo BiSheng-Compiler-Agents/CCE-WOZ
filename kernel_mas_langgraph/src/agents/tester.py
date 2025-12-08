@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 import os
 import tempfile
 from kernel_mas_langgraph import OUTPUT_PATH
-from kernel_mas_langgraph.src.tools import CorrectnessTool
+from kernel_mas_langgraph.src.tools import CorrectnessTool, CCECTool
 import shutil
 import re
 from langgraph.errors import GraphRecursionError
@@ -73,12 +73,13 @@ class Tester(BaseAgent):
             )
         
         self.gpp_flags = kwargs.get('gpp_flags', None)
-           
+        self.cce_flags = kwargs.get('cce_flags', None)
+
     @property
     def agent_call(self):
         @tool(name_or_callable="tester", args_schema=ArgsSchema)
         def wrapped_agent_call(task: str, cce_code: str, grid_dim: int, inputs_size: int, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
-            """""This agent is specialized in testing cce kernels. Accepts CCE codes as input and tests them.
+            """This agent is specialized in testing cce kernels. Accepts CCE codes as input and tests them.
 
             """
             partition_number = runtime.context.get("partition_number", 0)
@@ -89,12 +90,6 @@ class Tester(BaseAgent):
             host_file_name = f'{kernel_name}_partition_{partition_number}_host_optimizer.cpp'
             host_file = os.path.join(output_dir, host_file_name)
 
-            # write cce kernel into a file to be used later by correctness verifier tool
-            temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
-            test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
-            with open(test_file, 'w') as f:
-                f.write(cce_code)
-
             match = re.search(r"__VEC_SCOPE__", cce_code)
             simplified = False
             if not match:
@@ -102,21 +97,28 @@ class Tester(BaseAgent):
 
             # check if debugger's cce code is correct and skip tester. Should not be a simplified kernel. 
             if agent == "debugger" and not simplified:
+                # write cce kernel into a temp directory
+                temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
+                test_file = os.path.join(temp_path, f'{kernel_name}.cce') # MUST be kernel_name.cce!
+                with open(test_file, 'w') as f:
+                    f.write(cce_code)
                 if not os.path.exists(host_file):
                     raise FileNotFoundError(f'File not found: {host_file}. Optimizer TESTING state must have failed.')
                 shutil.copy(host_file, temp_path)
 
+                # compile cce code
+                _ = CCECTool.compile(test_file, **(self.cce_flags or {}))
+
+                # verify correctness
                 _, correctness_result = CorrectnessTool.verify(host_file_name,
                                        temp_path,
                                        self.experiment,
                                        False,
                                        **(self.gpp_flags or {}))
-                
+                 # cleanup
+                shutil.rmtree(temp_path)
                 # The cce code is correct. Tested with host code saved from optimizers TESTING state
                 if correctness_result['status']:
-                    # cleanup
-                    shutil.rmtree(temp_path)
-
                     self.logger.log_final_answer(f"Debugger code is correct:\n{cce_code}", self.agent.name)
                     return Command(update={
                         "messages": [
@@ -128,6 +130,12 @@ class Tester(BaseAgent):
                         "tested": True,
                         "is_final_answer": True, 
                         })
+                
+            # write cce kernel into a file to be used later by correctness verifier tool
+            temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
+            test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
+            with open(test_file, 'w') as f:
+                f.write(cce_code)
 
             user_message = f'Task:\n{task}\nCCE code to be tested:\n{cce_code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
             for _ in range(self.num_retries):

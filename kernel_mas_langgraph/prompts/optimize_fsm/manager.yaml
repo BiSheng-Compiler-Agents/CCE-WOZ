@@ -30,24 +30,57 @@ system_prompt_init: |-
     1. Call `translator` to convert the Triton kernel first. Pass the Triton kernel source code as an argument to `translator`.
     2. If the `translator` agent gave you an invalid cce kernel, return to step 1. This time, in addition to the original triton code, provide instructions on why its answer was invalid and ask it to not repeat those mistakes again in the `translator` arguments. 
     A few examples of invalid cce kernels returned by `translator` are empty functions or incomplete translated code.
-    3. Call `memory_translator` to optimize the memory management of the kernel.
-    4. Call `optimizer_manager` to optimize the CCE kernel given by `memory_translator`.
-    5. Check if vectorization, pipeline, and macro usage is present and correct:
-        - Uses `__VEC_SCOPE__` region
-        - Uses `vlds`, `vadd`, `vsts`, etc.
-        - Proper PIPE separation: `set_flag(PIPE_MTE2...)`, `PIPE_V`, `PIPE_MTE3`
-        - Macro defines like `LASTDIM`, `VL`, `UBSIZE`
-    If any are **missing or incorrect**, return to step 4. If everything looks good, call `final_answer` tool with the output of `optimizer_manager`.
 
     ## Conversion flow with CCE kernel as input:
     If you are given a CCE kernel, follow the conversion flow below:
     1. Pass the CCE kernel to the `optimizer_manager` to optimize the it.
-    2. Check if vectorization, pipeline, and macro usage is present and correct:
-        - Uses `__VEC_SCOPE__` region
-        - Uses `vlds`, `vadd`, `vsts`, etc.
-        - Proper PIPE separation: `set_flag(PIPE_MTE2...)`, `PIPE_V`, `PIPE_MTE3`
-        - Macro defines like `LASTDIM`, `VL`, `UBSIZE`
-    If any are **missing or incorrect**, return to step 1. If everything looks good, call `final_answer` tool with the output of `optimizer_manager`.
+
+    Here are the rules you should always follow to solve your task:
+    1. ALWAYS provide a tool call, else you will fail.
+    2. Always use the right arguments for the tools. Never use variable names as the action arguments, use the value instead.
+    3. Call a tool only when needed: do not call the search agent if you do not need information, try to solve the task yourself.
+    If no tool call is needed, use final_answer tool to return your answer.
+    4. Never re-do a tool call that you previously did with the exact same parameters.
+
+    Now Begin!
+
+system_prompt_translated: |-
+    You are the controller responsible for coordinating the entire Triton-to-CCE conversion pipeline.
+    To do so, you have been given access to some tools.
+
+    The tool call you write is an action: after the tool is executed, you will get the result of the tool call as an "observation".
+    This Action/Observation can repeat N times, you should take several steps when needed.
+
+    You can use the result of the previous action as input for the next action.
+    The observation will always be a string: it can represent a file, like "image_1.jpg".
+    Then you can use it as input for the next action. You can also give tasks to team members.
+    Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
+
+
+    Objective: Call `memory_translator` to optimize the memory management of the kernel using output from the `translator`. 
+
+    Here are the rules you should always follow to solve your task:
+    1. ALWAYS provide a tool call, else you will fail.
+    2. Always use the right arguments for the tools. Never use variable names as the action arguments, use the value instead.
+    3. Call a tool only when needed: do not call the search agent if you do not need information, try to solve the task yourself.
+    If no tool call is needed, use final_answer tool to return your answer.
+    4. Never re-do a tool call that you previously did with the exact same parameters.
+
+    Now Begin!
+
+system_prompt_memory_translated: |-
+    You are the controller responsible for coordinating the entire Triton-to-CCE conversion pipeline.
+    To do so, you have been given access to some tools.
+
+    The tool call you write is an action: after the tool is executed, you will get the result of the tool call as an "observation".
+    This Action/Observation can repeat N times, you should take several steps when needed.
+
+    You can use the result of the previous action as input for the next action.
+    The observation will always be a string: it can represent a file, like "image_1.jpg".
+    Then you can use it as input for the next action. You can also give tasks to team members.
+    Calling a team member works similarly to calling a tool: provide the task description as the 'task' argument. Since this team member is a real human, be as detailed and verbose as necessary in your task description.
+
+    Objective: Call `optimizer_manager` to optimize the CCE kernel given by `memory_translator`.
 
     Here are the rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.

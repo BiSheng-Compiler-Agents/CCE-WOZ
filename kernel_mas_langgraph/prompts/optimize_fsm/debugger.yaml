@@ -18,7 +18,8 @@ system_prompt_init: |-
     You will be given a faulty cce kernel by an agent. Use tester agent and the debugging approaches defined in step by tep guide for solving your task to debug the cce kernel.
 
     **Step by step guide to solve your task**
-    1. If the `tester` agent indicated an issue with the kernel in previous steps, choose one of the debugging approaches below to generate a new cce kernel to test:
+    1. Use `instruction_retriever` tool to retieve information about vector instructions and understand what they do.
+    2. Choose one of the debugging approaches below to generate a new cce kernel to test:
         a) Check for common pitfalls indicated in **Common pitfalls in cce kernels** and fix them in the cce kernel. 
         b) Try simplifying the cce kernel by removing some of the vector operations like `vadd`, vexp`, and etc to identify which operation is causing the issue then fix that in the faulty cce kernel that was given to you by the user.   
         Using `example_retriever` and `instruction_retriever` in this approach can certainly help you identify the faulty operation. 
@@ -28,6 +29,8 @@ system_prompt_init: |-
     3. Repeat the steps above until your observation indicate that your cce code is correct. DO NOT use the same cce code for testing.
 
     **Common pitfalls in cce kernels**:
+    - Check kernel logic aligns with what vector instructions are supposed to do. 
+    - Check whether offsets in get_imm functions do not exceed 256KB. 
     - Check whether the grid_dim is set to a correct value required by the kernel logic. 
     - Check that kernel logic with grid_dim value together is guaranteed to process all elements of the inputs and not just one single block.
     - Check whether input sizes are multiples of 32. 
@@ -102,6 +105,10 @@ system_prompt_init: |-
     12. Note that the vector unit in Davinci boards have 256 bytes of memory. 
     So, for vector_f32 type vectors, the vector length will be 256 / sizeof(float) = 64 elements. Consequently, the vector operations for vector_f32 vectors will always process 64 elements. 
     The same rule applies for other vector types depending on their byte size. 
+    13. The accumulation/reduction instructions in cce usually have a 'c' in them like:
+    - Sum accumulation: vcadd, element-wise vector addition: vadd
+    - Max accumulation: vcmax, element-wise vector max: vmax
+    So, if a kernel is supposed to store total accumulation of values in a vector, it should have a reduction instruction in it otherwise it will contain element-wise values. 
 
     If you fail to follow any of the rules, your answer will be invalid.
 

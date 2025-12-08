@@ -253,23 +253,27 @@ class ConstructorTool(BaseTool):
                 ''')
                 raise Exception(message)
 
-        return init_function, return_vars_list
+        return init_function, return_vars_list, return_vars_types_list
 
-    def _construct_main_function(self, return_vars_list):
+    def _construct_main_function(self, return_vars_list, return_vars_types_list):
 
         return_vars = ', '.join(return_vars_list)
+        return_vars_copy_list = [f'{arg}_copy' for arg in return_vars_list]
+        return_vars_copy = ', '.join(return_vars_copy_list)
 
         copy_vars = ""
         for arg in return_vars_list:
             copy_vars += dedent(f'''
-                                auto {arg}_copy = make_zero_like({arg});''')
+                                auto {arg}_copy = {arg};''')
         copy_vars = '\n'.join([' ' * 12 + l for l in copy_vars.splitlines()]) 
 
         copy_back = dedent('''
         uint64_t vec_counter = 0;''')
-        for arg in return_vars_list:
+        for arg, arg_type in zip(return_vars_list, return_vars_types_list):
+            if 'std::vector' not in arg_type:
+                continue
             copy_back += dedent(f''' 
-            copy_back({arg}_copy, {arg}, device_outputs, output_bytes, vec_counter);''')
+            copy_back({arg}, device_outputs, output_bytes, vec_counter);''')
         copy_back = '\n'.join([' ' * 12 + l for l in copy_back.splitlines()])
 
         verifies = ""
@@ -304,7 +308,7 @@ class ConstructorTool(BaseTool):
             cleanup(device_outputs, stream);
 
             // update kernel inputs in cpu
-            cpu_reference({return_vars});
+            cpu_reference({return_vars_copy});
 
             // Verify results
             {verifies}
@@ -465,17 +469,17 @@ class ConstructorTool(BaseTool):
             f'{define_check}\n'
         )
 
-        # Extract debugger includes
+        # Extract tester includes
         debugger_includes = re.findall(r'^\s*#include\s.*', self.host_code, re.MULTILINE)
         if debugger_includes:
             includes += '\n'.join([i.strip() for i in debugger_includes]) + '\n'
 
-        # Extract debugger defines
+        # Extract tester defines
         debugger_defines = re.findall(r'^\s*#define\s.*', self.host_code, re.MULTILINE)
         if debugger_defines:
             defines += '\n'.join([i.strip() for i in debugger_defines]) + '\n'
 
-        match = re.search(r'^\s*#define\sgrid_dim\s.+', self.host_code, re.MULTILINE | re.IGNORECASE)
+        match = re.search(r'^\s*#define\sgrid_dim\s.+', self.host_code, re.MULTILINE)
         if not match:
             message = dedent(f'''
                 Could not find `grid_dim` in your host code! Please specify it using #define.  
@@ -504,7 +508,7 @@ class ConstructorTool(BaseTool):
 
         // Verify L2-norm difference within EPSILON tolerance
         template <typename T>
-        int verify(std::vector<T> output, std::vector<T> expected) {
+        int verify(std::vector<T> expected, std::vector<T> output) {
             if (output.size() != expected.size()) {
                 fprintf(stderr, "❌ Size mismatch: output=%zu, expected=%zu\n", output.size(), expected.size());
                 return 1;
@@ -526,7 +530,7 @@ class ConstructorTool(BaseTool):
         }
 
         template <typename T>
-        int verify(T output, T expected) {
+        int verify(T expected, T output) {
             if (std::isnan(output) || std::isnan(expected)) {
                 fprintf(stderr,"❌ NaN detected: output=%.6f, expected=%.6f\n", static_cast<float>(output), static_cast<float>(expected));
                 return 1;
@@ -551,14 +555,9 @@ class ConstructorTool(BaseTool):
         }
 
         template <typename T>
-        void copy_back(std::vector<T>& host_arg, std::vector<T>& device_arg, std::vector<void*>& device_outputs, std::vector<size_t>& output_bytes, uint64_t& vec_counter) {
+        void copy_back(std::vector<T>& host_arg, std::vector<void*>& device_outputs, std::vector<size_t>& output_bytes, uint64_t& vec_counter) {
             CHECK(aclrtMemcpy(host_arg.data(), output_bytes[vec_counter], device_outputs[vec_counter], output_bytes[vec_counter], ACL_MEMCPY_DEVICE_TO_HOST));
             vec_counter++;
-        }
-
-        template <typename T>
-        void copy_back(T& host_arg, T& device_arg, std::vector<void*>& device_outputs, std::vector<size_t>& output_bytes, uint64_t& vec_counter) {
-            host_arg = device_arg; 
         }
         ''')
 
@@ -577,13 +576,13 @@ class ConstructorTool(BaseTool):
 
         self._reorder_initialize_to_kernel_signature()
 
-        init_function, return_vars_list = self._check_init_function()
+        init_function, return_vars_list, return_vars_types_list = self._check_init_function()
         reference_function = self._check_cpu_reference_function(return_vars_list)
         defines_includes = self._construct_defines_includes()
         prepare_kernel_args_function = self._construct_prepare_kernel_args_function()
         run_kernel_function = self._construct_run_kernel_function()
         cleanup_function = self._construct_cleanup_function()
-        main_function = self._construct_main_function(return_vars_list)
+        main_function = self._construct_main_function(return_vars_list, return_vars_types_list)
 
         constructed_host_code = (
             f'{defines_includes}\n'
@@ -621,7 +620,7 @@ if __name__ == "__main__":
     #include <random>
     #include <random>
     #include <random>    
-    #define GRID_DIM 10
+    #define grid_dim 10
         
     // Reference input and outputs
     std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, uint32_t, uint32_t> initialize()
@@ -701,3 +700,4 @@ if __name__ == "__main__":
     print(cosntructed_host_code)
 
     #TODO for variables passed as non-pointer in host e.g., uint16_t, we can't check if they are changed in host. The changes won't be reflected in host side. 
+    #TODO copy output of initialize to another variables before passing them to  cpu_reference as they may change inside the kernel (float variables that we provide directly their address)

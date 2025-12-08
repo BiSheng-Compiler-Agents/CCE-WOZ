@@ -207,6 +207,12 @@
                             }
                         },
                         {
+                            "class": "InputChecker",
+                            "params": {
+                                "cce_flags": "{{ cce_flags }}"
+                            }
+                        },
+                        {
                             "class": "check_agent_output",
                             "params": {}
                         }
@@ -359,6 +365,12 @@
                                         "params": {
                                             "planning_interval": 10,
                                             "prompt_file": "optimize_fsm/tester"
+                                        }
+                                    },
+                                    {
+                                        "class": "InputChecker",
+                                        "params": {
+                                            "cce_flags": "{{ cce_flags }}"
                                         }
                                     },
                                     {
