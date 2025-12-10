@@ -87,7 +87,9 @@ def main(args):
         subgraphs=True,
         stream_mode="updates"
         ):
-        for update in step.values():
+        for node_name, update in step.items():
+            if node_name in ['trim_messages.before_model']:
+                continue
             if update:
                 for message in update.get("messages", []):
                     if message.type == "ai":

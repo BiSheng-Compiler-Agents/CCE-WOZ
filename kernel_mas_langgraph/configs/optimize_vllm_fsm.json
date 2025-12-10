@@ -38,7 +38,6 @@
         },
         "tool_call_limit": 10,
         "planning_interval": 10,
-        "partition": true,
         "recursion_limit": 25,
         "num_retries": 3,
         "kfold": 1
@@ -82,6 +81,10 @@
                 }
             },
             {
+                "class": "check_invalid_tools",
+                "params": {}
+            },
+            {
                 "class": "check_agent_output",
                 "params": {}
             }
@@ -97,12 +100,6 @@
                         "params": "{{ model1 }}"
                     },
                     "tools": [
-                        {
-                            "class": "CCECTool",
-                            "params": { 
-                                "compiler_options" : "{{ cce_flags }}"
-                            }
-                        },
                         {
                             "class": "ExampleRetrieverTool",
                             "params": { 
@@ -155,10 +152,6 @@
                             "params": {}
                         },
                         {
-                            "class": "FSM",
-                            "params": {}
-                        },
-                        {
                             
                             "class": "dynamic_system_prompt", 
                             "params": {}
@@ -169,10 +162,6 @@
                                 "planning_interval": 10,
                                 "prompt_file": "optimize_fsm/translator"
                             }
-                        },
-                        {
-                            "class": "check_invalid_tools",
-                            "params": {}
                         },
                         {
                             "class": "check_agent_output",
@@ -197,12 +186,6 @@
                         "params": "{{ model1 }}"
                     },
                     "tools": [
-                        {
-                            "class": "CCECTool",
-                            "params": { 
-                                "compiler_options" : "{{ cce_flags }}"
-                            }
-                        },
                         {
                             "class": "ExampleRetrieverTool",
                             "params": { 
@@ -278,12 +261,6 @@
                     },
                     "tools": [
                         {
-                            "class": "CCECTool",
-                            "params": { 
-                                "compiler_options" : "{{ cce_flags }}"
-                            }
-                        },
-                        {
                             "class": "PartitionTool",
                             "params": { 
                                 "compiler_options": "{{ cce_flags }}",
@@ -317,6 +294,10 @@
                             "params": {}
                         },
                         {
+                            "class": "FSM",
+                            "params": {}
+                        },
+                        {
                             
                             "class": "dynamic_system_prompt", 
                             "params": {}
@@ -327,6 +308,10 @@
                                 "planning_interval": 10,
                                 "prompt_file": "optimize_fsm/optimizer_manager"
                             }
+                        },
+                        {
+                            "class": "check_invalid_tools",
+                            "params": {}
                         },
                         {
                             "class": "InputChecker",

@@ -20,6 +20,8 @@ class FSMStateTypes(Enum):
     TRANSLATED = auto()
     MEMORY_TRANSLATED = auto()
     OPTIMIZED = auto()
+    PARTITIONED = auto()
+    COMBINED = auto()
 
 FSMCONFIG = {
     "manager": {
@@ -42,20 +44,29 @@ FSMCONFIG = {
             FSMStateTypes.MEMORY_TRANSLATED: ['optimizer_manager']
         }
     },
-    "translator": {
+    "optimizer_manager": {
         "transitions": {
             FSMStateTypes.INIT: {
                 0: FSMStateTypes.INIT,
-                1: FSMStateTypes.COMPILED
+                1: FSMStateTypes.PARTITIONED
             },
-            FSMStateTypes.COMPILED: {
-                0: FSMStateTypes.COMPILED,
-                -1: FSMStateTypes.INIT
+            FSMStateTypes.PARTITIONED: {
+                0: FSMStateTypes.PARTITIONED,
+                1: FSMStateTypes.OPTIMIZED
+            },
+            FSMStateTypes.OPTIMIZED: {
+                0: FSMStateTypes.OPTIMIZED,
+                1: FSMStateTypes.COMBINED
+            },
+            FSMStateTypes.COMBINED: {
+                0: FSMStateTypes.COMBINED,
             }
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'instruction_retriever'],
-            FSMStateTypes.COMPILED: ['final_answer', 'example_retriever', 'instruction_retriever']
+            FSMStateTypes.INIT: ['partitioner'],
+            FSMStateTypes.PARTITIONED: ['optimizer'],
+            FSMStateTypes.OPTIMIZED: ['combiner'],
+            FSMStateTypes.COMBINED: ['final_answer']
         }
     },
     "optimizer": {

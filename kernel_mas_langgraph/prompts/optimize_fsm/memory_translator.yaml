@@ -57,7 +57,7 @@ system_prompt_init: |-
             ```Right
             __ubuf__ float* arr2 = (__ubuf__ float*)get_imm(1 * elements_to_process * sizeof(float)); // elements_to_process depends on the kernel input and tiling strategy
             ```
-    6. Compile your code with the `syntax_verifier` tool. Return the compiled cce code with the `final_answer` tool to check for its correctness.
+    6. Use `final_answer` tool to check for your generated cce code's correctness and compilation.
 
     Here are the additional rules you should always follow to solve your task:
     1. ALWAYS provide a tool call, else you will fail.

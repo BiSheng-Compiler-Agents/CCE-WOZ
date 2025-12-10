@@ -26,6 +26,13 @@ import re
 import tempfile
 from langchain.tools import tool
 from kernel_mas_langgraph.src.tools import BaseTool
+from langgraph.types import Command
+from langchain.tools import InjectedToolCallId
+from pydantic import BaseModel, Field
+from langchain.messages import ToolMessage
+
+class ArgsSchema(BaseModel):
+    code: str = Field(..., description="The long cce code which should be partitioned.")
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -83,13 +90,13 @@ class PartitionTool(BaseTool):
 
         # Compile the file
         try:
-            partitions_global_temp, compile_result = PartitionTool.partition(cce_file, 
+            partitions_global_temp, compiler_error = PartitionTool.partition(cce_file, 
                                                             self.cover_mode, self.kfold,
                                                             **(self.compiler_options or {}))
 
             # compilation failed
-            if compile_result:
-                return compile_result
+            if compiler_error:
+                return False, compiler_error
 
         except Exception as e:
             raise Exception(e)
@@ -142,12 +149,14 @@ class PartitionTool(BaseTool):
                  json.dump(metadata, f, indent=4)
         logger.info(f'Invoking the the partitioning tool successfully completed.')  
 
-        return "".join(
-        [
-            f"\n\n===== Saved partition {str(i)} at: =====\n" + m
-            for i, m in enumerate(messages)
-        ]
+        message = "".join(
+            [
+                f"\n\n===== Saved partition {str(i)} at: =====\n" + m 
+                for i, m in enumerate(messages)
+            ]
             )
+
+        return True, message
     
     @staticmethod 
     def _process_children(cce_code_lines: List[str], children, partition_json: Dict, offset: int):
@@ -359,8 +368,8 @@ class PartitionTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='partitioner', parse_docstring=True)
-        def wrapped_tool_call(code: str) -> str:
+        @tool(name_or_callable='partitioner', args_schema=ArgsSchema)
+        def wrapped_tool_call(code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that partitions long codes into smaller partitions.
 
@@ -368,7 +377,19 @@ class PartitionTool(BaseTool):
                 code: The long cce code which should be partitioned.
 
             """
-            return self._run_partition(code)
+            status, message = self._run_partition(code)
+            if status:
+                return Command(update={
+                        "messages": [
+                            ToolMessage(
+                                content=message,
+                                tool_call_id=tool_call_id
+                                )
+                            ],
+                        "fsm_state_transition": 1,
+                        })
+            
+            return message
         
         return wrapped_tool_call
 

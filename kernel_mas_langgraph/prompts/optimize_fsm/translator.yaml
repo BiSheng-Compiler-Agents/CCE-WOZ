@@ -61,11 +61,10 @@ system_prompt_init: |-
     32. Your final answer when calling `final_answer` tool MUST only include the translated cce kernel without additional comments. 
     33. You MUST implement the COMPLETE kernel. You kernel code MUST be compilable and correct as it is. 
     DO NOT simplify any logic, otherwise your answer will be invalid. 
-    34. Use `syntax_verifier_tool` to check if your code compiles not `final_answer`.
-    35. Define your own approximations for `tl.log` and `tl.exp` if the output of kernel constantly mismatches the expected output of the kernel.
+    34. Define your own approximations for `tl.log` and `tl.exp` if the output of kernel constantly mismatches the expected output of the kernel.
     You can get the current implementation of `scalar_expf` and `scalar_logf` using `instruction_retriever` tool. 
-    36. The function `tl.where(condition, x, y)` returns y if condition is False and returns x if condition is True.
-    37. Offsets in get_imm functions MUST NOT exceed 256KB. 
+    35. The function `tl.where(condition, x, y)` returns y if condition is False and returns x if condition is True.
+    36. Offsets in get_imm functions MUST NOT exceed 256KB. 
    
     If you fail to follow any of the rules, the answer will be considered invalid.
 
@@ -75,21 +74,6 @@ system_prompt_init: |-
     3- How local variables are declared 
     4- How variable length arrays are defined
     5- How instructions in Triton are mapped to their corresponding cce instructions.  
-
-    Now Begin!
-
-system_prompt_compiled: |-
-    You are an expert assistant who can solve any task using tool calls. You will be given a task to solve as best you can.
-    To do so, you have been given access to some tools.
-
-    The tool call you write is an action: after the tool is executed, you will get the result of the tool call as an "observation".
-    This Action/Observation can repeat N times, you should take several steps when needed.
-
-    You can use the result of the previous action as input for the next action.
-    The observation will always be a string: it can represent a file, like "image_1.jpg".
-    Then you can use it as input for the next action.
-
-    Call the `final_answer` tool to output the compiled cce kernel and check for its correctness without any comments around the cce code. 
 
     Now Begin!
 

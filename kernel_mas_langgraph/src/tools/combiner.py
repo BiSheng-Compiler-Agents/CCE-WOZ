@@ -11,6 +11,11 @@ import json
 import textwrap
 from langchain.tools import tool
 from kernel_mas_langgraph.src.tools import BaseTool
+from langgraph.types import Command
+from langchain.tools import InjectedToolCallId
+from pydantic import BaseModel, Field
+from langchain.messages import ToolMessage
+from typing import * 
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -34,7 +39,7 @@ class CombinerTool(BaseTool):
                              Could not find translator agent's output file with name {translator_file_name}!
                              ''')
 
-            return message
+            return False, message
 
         with open(os.path.join(path, translator_file_name), 'r') as f:
             scalar_code = f.readlines()
@@ -46,7 +51,7 @@ class CombinerTool(BaseTool):
                     Make sure to call the `partitioner` tool first, then vectorize each partition using `optimizer` agent before calling `combiner` tool!
                     ''')
 
-            return message 
+            return False, message 
         
         with open(os.path.join(path, metadata_file), 'r') as f:
             metadata = json.load(f)
@@ -59,7 +64,7 @@ class CombinerTool(BaseTool):
                     Make sure to vectorize each partition using `optimizer` agent before calling `combiner` tool!     
                     ''')
 
-            return message 
+            return False, message 
         
         if len(metadata) != len(vectorized_partition_files):
             message = dedent(f'''
@@ -67,7 +72,7 @@ class CombinerTool(BaseTool):
                     Make sure to vectorize all partitions using `optimizer` agent before calling `combiner` tool!      
                     ''')
 
-            return message 
+            return False, message 
         
         vectorized_code = scalar_code.copy()
         offset = 0
@@ -84,7 +89,7 @@ class CombinerTool(BaseTool):
                     Ask `optimizer` agent to optimize this partition before calling the `combiner` tool!      
                     ''')
 
-                return message
+                return False, message
             
             # extract __VEC_SCOPE__ 
             vec_scope_code = ""
@@ -122,18 +127,31 @@ class CombinerTool(BaseTool):
             len_after_insertion = len(vectorized_code)
             offset += len_after_insertion - len_before_insertion
 
-        return ''.join(vectorized_code)
+        return True, ''.join(vectorized_code)
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='combiner', parse_docstring=True)
-        def wrapped_tool_call() -> str:
+        @tool(name_or_callable='combiner')
+        def wrapped_tool_call(tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
 
             """
-            return self._combine()
+            status, message = self._combine()
 
+            # Must wrap message with ToolMessage when using Command
+            if status:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=message,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "fsm_state_transition": 1,
+                    })
+            
+            return message
         return wrapped_tool_call
 
 if __name__ == "__main__":

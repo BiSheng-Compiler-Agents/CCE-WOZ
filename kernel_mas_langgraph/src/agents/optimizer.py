@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 import os 
 from kernel_mas_langgraph import OUTPUT_PATH
 from langgraph.errors import GraphRecursionError
+import json
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -75,6 +76,13 @@ class Optimizer(BaseAgent):
             """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
 
             """
+            if self.partition:
+                kernel_path = os.path.dirname(self.kernel_path)
+                metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata.json')
+                with open(metadata_path, 'r') as f:
+                    metadata = json.load(f)
+                total_partitions = len(metadata)
+
             partition_number = runtime.state.get("partition_number", 0)
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
@@ -107,7 +115,7 @@ class Optimizer(BaseAgent):
                     "optimized": False,
                     "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
                     })
-            
+                        
             final_answer = result["messages"][-1].content
             is_final_answer = result.get("is_final_answer", False)
             if is_final_answer:
@@ -124,7 +132,8 @@ class Optimizer(BaseAgent):
                             )
                         ],
                     "optimized": is_final_answer,
-                    "partition_number": partition_number
+                    "partition_number": partition_number,
+                    "fsm_state_transition": 1 if partition_number == total_partitions else 0
                     })
 
         return wrapped_agent_call
