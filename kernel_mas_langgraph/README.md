@@ -48,7 +48,7 @@ CUDA_VISIBLE_DEVICES=0,1 OLLAMA_MODELS="/opt/ollama/share/.ollama/models/" OLLAM
 For vllm models, you can use the following command with A100 GPUs:
 
 ```
-CUDA_VISIBLE_DEVICES=4,5 vllm serve /home/s00929845/base_llm_models/Qwen2.5-Coder-32B-Instruct/ --dtype=auto --tensor-parallel-size 2 --gpu-memory-utilization 0.7 --max-model-len 130000 --port 3260 --quantization bitsandbytes
+CUDA_VISIBLE_DEVICES=2,3 vllm serve /home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/ --dtype=auto --tensor-parallel-size 2 --gpu-memory-utilization 0.9 --max-model-len 262000 --port 3261 --quantization bitsandbytes --max-num-seqs 2 --enable-auto-tool-choice --tool-call-parser qwen3_coder --uvicorn-log-level debug
 ```
 
 with V100 GPUs, use the following:

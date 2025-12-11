@@ -1,0 +1,205 @@
+#include <cstdint>
+
+// Define the vector length constants as required
+#define VL_t (256/sizeof(float))
+#define VL_T (256/sizeof(float))
+
+// Auxiliary function for max operation
+__attribute__((always_inline)) inline float scalar_maxf(float a, float b) {
+    return (a > b) ? a : b;
+}
+
+// Auxiliary function for exponential operation
+__attribute__((always_inline)) inline float scalar_expf(float x) {
+    if (x > 88.0f)  return 3.402823e38f; // ~FLT_MAX
+    if (x < -88.0f) return 0.0f;
+    float base = 1.0f + x / 1024.0f;
+    float r = base;
+    #pragma unroll
+    for (int i = 0; i < 10; ++i) {
+        r *= r;
+    }
+    return r;
+}
+
+// Auxiliary function for log operation
+__attribute__((always_inline)) inline float scalar_logf(float x) {
+    if (x <= 0.0f) return -3.402823e38f; // ~-FLT_MAX
+    // Simple approximation for log
+    float result = 0.0f;
+    float temp = x;
+    while (temp < 1.0f) {
+        temp *= 2.0f;
+        result -= 0.693147f; // ln(2)
+    }
+    while (temp >= 2.0f) {
+        temp /= 2.0f;
+        result += 0.693147f; // ln(2)
+    }
+    // Taylor series approximation for ln(1+u) where u = temp-1
+    float u = temp - 1.0f;
+    float term = u;
+    float sum = 0.0f;
+    for (int i = 1; i < 10; ++i) {
+        sum += term / i;
+        term *= -u;
+    }
+    return result + sum;
+}
+
+extern "C" __global__ [aicore] void softmax_kernel(
+    __gm__ float* output_ptr,
+    __gm__ float* input_ptr,
+    uint64_t n_rows,
+    uint64_t n_cols
+) {
+    uint64_t row_start = get_block_idx();
+    uint64_t row_step = get_block_num();
+    
+    // Process rows in the range
+    for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        // Calculate the starting pointer for the current row
+        uint64_t row_start_ptr = row_idx * n_cols;
+        
+        // Create unified buffers for all operations
+        __ubuf__ float* row_data = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* row_minus_max = (__ubuf__ float*)get_imm(1 * n_cols * sizeof(float));
+        __ubuf__ float* numerator = (__ubuf__ float*)get_imm(2 * n_cols * sizeof(float));
+        __ubuf__ float* softmax_output = (__ubuf__ float*)get_imm(3 * n_cols * sizeof(float));
+        __ubuf__ float* max_val = (__ubuf__ float*)get_imm(4 * n_cols * sizeof(float));
+        __ubuf__ float* sum_val = (__ubuf__ float*)get_imm(5 * n_cols * sizeof(float));
+        
+        // Load data into unified buffer
+        copy_gm_to_ubuf(row_data, input_ptr + row_start_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        
+        __VEC_SCOPE__ {
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            
+            // Initialize max value to negative infinity
+            vector_f32 max_vec;
+            vbr(max_vec, -3.4028238f);
+            
+            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+            
+            for (uint16_t i = 0; i < loop_count; ++i) {
+                uint32_t elements_to_process = min((uint64_t)VL_t, (uint64_t)(n_cols - i * VL_t));
+                vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                
+                vector_f32 temp_vec;
+                vlds(temp_vec, row_data, i * VL_t, NORM);
+                vmax(max_vec, max_vec, temp_vec, pred, MODE_ZEROING);
+            }
+            
+            // Reduce to single max value
+            vcmax(max_vec, max_vec, pred_all, MODE_ZEROING);
+            
+            // Store the result
+            vsts(max_vec, max_val, 0, NORM_B32, pred_all);
+        }
+        
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        
+        // Subtract maximum from each element
+        __VEC_SCOPE__ {
+            // Load max_val into a vector using vbr
+            vector_f32 max_val_vec;
+            vbr(max_val_vec, max_val[0]);
+            
+            // Process in chunks of VL_t elements
+            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+            for (uint16_t i = 0; i < loop_count; ++i) {
+                uint32_t elements_to_process = min(VL_t, n_cols - i * VL_t);
+                vector_bool pred = (elements_to_process == VL_t) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+                
+                // Load row_data elements
+                vector_f32 data_vec;
+                vlds(data_vec, row_data, i * VL_t, NORM);
+                
+                // Perform vector subtraction
+                vector_f32 result_vec;
+                vsub(result_vec, data_vec, max_val_vec, pred);
+                
+                // Store result
+                vsts(result_vec, row_minus_max, i * VL_t, NORM_B32, pred);
+            }
+        }
+        
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        
+        // Compute exponential of each element
+        __VEC_SCOPE__ {
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            
+            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+            for (uint16_t j = 0; j < loop_count; ++j) {
+                uint32_t elements_to_process = min(VL_t, n_cols - j * VL_t);
+                vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                
+                vector_f32 vreg_input;
+                vector_f32 vreg_output;
+                
+                vlds(vreg_input, row_minus_max, j * VL_t, NORM);
+                vexp(vreg_output, vreg_input, pred, MODE_ZEROING);
+                vsts(vreg_output, numerator, j * VL_t, NORM_B32, pred);
+            }
+        }
+        
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        
+        // Compute sum of exponentials
+        __VEC_SCOPE__ {
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            vector_f32 sum_reg;
+            vbr(sum_reg, 0.0f);
+            
+            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+            
+            for (uint16_t i = 0; i < loop_count; ++i) {
+                uint32_t elements_to_process = min(VL_t, n_cols - i * VL_t);
+                vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                
+                vector_f32 data_reg;
+                vlds(data_reg, numerator, i * VL_t, NORM);
+                vadd(sum_reg, sum_reg, data_reg, pred, MODE_ZEROING);
+            }
+            
+            // Reduce to single value
+            vcadd(sum_reg, sum_reg, pred_all, MODE_ZEROING);
+            
+            // Store the result to unified buffer
+            vsts(sum_reg, sum_val, 0, NORM_B32, pred_all);
+        }
+        
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        
+        // Compute softmax output
+        __VEC_SCOPE__ {
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            vector_f32 vreg_sum;
+            vbr(vreg_sum, sum_val[0]);
+            
+            uint16_t loop_count = (n_cols + VL_t - 1) / VL_t;
+            for (uint16_t i = 0; i < loop_count; ++i) {
+                uint32_t elements_to_process = min(VL_t, n_cols - i * VL_t);
+                vector_bool pred = (elements_to_process == VL_t) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                
+                vector_f32 vreg_numerator;
+                vlds(vreg_numerator, numerator, i * VL_t, NORM);
+                vdiv(vreg_numerator, vreg_numerator, vreg_sum, pred, MODE_ZEROING);
+                vsts(vreg_numerator, softmax_output, i * VL_t, NORM_B32, pred);
+            }
+        }
+        
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+        
+        // Store result back to global memory
+        copy_ubuf_to_gm(output_ptr + row_start_ptr, softmax_output, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    }
+}

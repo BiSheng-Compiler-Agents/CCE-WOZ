@@ -231,6 +231,17 @@ class AgentFactory:
         - True enables persistent checkpointing for this subgraph. (Same behaviour as the InMemorySaver)
         - False disables checkpointing, even if the parent graph has a checkpointer.
         - None inherits checkpointer from the parent graph. Or use system checkpointer e.g. LangSmith
+        False: No persistence for subgraphs even though parent has checkpoint
+        True: Still no persisting!
+        Passing config when invoking subagent only works when we set checkpointer to InMemorySaver()
+        None: Inherits parents checkpointer. Does not matter if we pass runtime.config (parent's config) to invoke. 
+        The states won't persist in this case across invokations but agent history will be available after invokation.
+        InMemorySaver(): If config is not passed during invoke, same behaviour as setting to None. 
+        If we pass a separate RunnableConfig, the states of subgraphs will be persisted across invokations. Same as root agents.
+        In this case, the agents will see previous invokations history. However, it will only see the latest snapshot. 
+        So, if an update is made, the last snapshot history may not contain messages from all the invokations and the next invokation will only see the latest messages.  
+        If we use same thread_id for config of all agents we can see their individual snapeshots using a single config object
+        With different thread_ids each agent should use its own config object to view snapshots 
         """
         if isinstance(checkpoint_config, str):
             return InMemorySaver()
@@ -251,7 +262,7 @@ class AgentFactory:
 
         return None
 
-    def create_agent(self, mas_config: Dict[str, Any], args: argparse.Namespace):
+    def create_agent(self, mas_config: Dict[str, Any]):
         agent_name = mas_config["name"]
         agent_class = mas_config["class"]
         agent_params = mas_config["params"]
@@ -271,28 +282,26 @@ class AgentFactory:
         tools = []
         tools_configs = agent_params.pop("tools")
         for tool_config in tools_configs:
-            tool_config['params'].update(**vars(args))
             tools += [self.tool_factory.create_tool(tool_config)]
 
         # Create managed agents as tools
         managed_agent_configs = agent_params.pop("managed_agents")
         for managed_agent_config in managed_agent_configs:
-            managed_agent, _, _ = self.create_agent(managed_agent_config, args)
+            managed_agent, _, _ = self.create_agent(managed_agent_config)
             tools += [managed_agent.agent_call]
 
         # Register middlewares
         middlewares = []
         middlewares_configs = agent_params.pop("middlewares")
         for middleware_config in middlewares_configs:
-            middleware_config['params'].update(**vars(args))
             middlewares += [self.middleware_factory.create_middleware(middleware_config)]
 
         # Register prompt
         prompt_file_name = agent_params.pop("prompt")
-        with open(os.path.join(PROMPT_PATH, f'{prompt_file_name}.yaml'), 'r') as f:
+        prompt_file = os.path.join(PROMPT_PATH, f'{prompt_file_name}.yaml')
+        with open(prompt_file, 'r') as f:
             prompts = yaml.safe_load(f)
         user_prompt = prompts.pop("user_prompt", None)
-        system_prompt = prompts.pop("system_prompt", None)
 
         # Register checkpointer
         checkpointer_config = agent_params.pop("checkpointer", None)
@@ -310,10 +319,10 @@ class AgentFactory:
         context_schema_class= agent_params.pop("context_schema", None)
         context_schema = self.state_factory.create_state(context_schema_class, context=True)
 
-        agent = agent_cls(model=model, tools=tools, system_prompt=system_prompt,
+        agent = agent_cls(model=model, tools=tools, system_prompt=prompt_file,
                           middleware=middlewares, checkpointer=checkpointer,
                           state_schema=state_schema, context_schema=context_schema,
-                          store=store, name=agent_name, **vars(args), **agent_params)
+                          store=store, name=agent_name, **agent_params)
 
         logger.info(f'Registering agent {agent_name} successfully completed.')
         return agent, agent.agent, user_prompt

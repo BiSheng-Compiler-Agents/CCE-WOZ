@@ -1,0 +1,39 @@
+extern "C" __global__ [aicore] void softmax_kernel(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_rows, uint64_t n_cols) {
+    uint64_t row_start = get_block_idx();
+    uint64_t row_step  = get_block_num();
+
+    for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        uint64_t row_start_ptr = row_idx * n_cols;
+
+        __ubuf__ float* data_in         = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* row_minus_max   = (__ubuf__ float*)get_imm(1 * n_cols * sizeof(float));
+        __ubuf__ float* numerator       = (__ubuf__ float*)get_imm(2 * n_cols * sizeof(float));
+        __ubuf__ float* softmax_output  = (__ubuf__ float*)get_imm(3 * n_cols * sizeof(float));
+
+        copy_gm_to_ubuf(data_in, input_ptr + row_start_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+
+        float max_val = data_in[0];
+        for (uint64_t i = 0; i < n_cols; i++) {
+            max_val = max(max_val, data_in[i]);
+        }
+
+        for (uint64_t i = 0; i < n_cols; i++) {
+            row_minus_max[i] = data_in[i] - max_val;
+        }
+
+        for (uint64_t i = 0; i < n_cols; i++) {
+            numerator[i] = scalar_expf(row_minus_max[i]);
+        }
+
+        float sum_val = 0.0f;
+        for (uint64_t i = 0; i < n_cols; i++) {
+            sum_val += numerator[i];
+        }
+
+        for (uint64_t i = 0; i < n_cols; i++) {
+            softmax_output[i] = numerator[i] / sum_val;
+        }
+
+        copy_ubuf_to_gm(output_ptr + row_start_ptr, softmax_output, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    }
+}

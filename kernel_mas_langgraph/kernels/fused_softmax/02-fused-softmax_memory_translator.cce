@@ -1,0 +1,72 @@
+extern "C" __global__ [aicore] void softmax_kernel(
+    __gm__ float* output_ptr,
+    __gm__ float* input_ptr,
+    uint64_t n_rows,
+    uint64_t n_cols
+) {
+    // Get the current block index (program ID)
+    uint64_t row_start = get_block_idx();
+    uint64_t row_step = get_block_num();
+    
+    // Process rows in a grid-stride loop
+    for (uint64_t row_idx = row_start; row_idx < n_rows; row_idx += row_step) {
+        // Calculate the starting pointer for the current row
+        uint64_t row_start_ptr = row_idx * n_cols;
+        
+        // Allocate unified buffers with dynamic sizing
+        __ubuf__ float* row_ub = (__ubuf__ float*)get_imm(0);
+        __ubuf__ float* row_minus_max_ub = (__ubuf__ float*)get_imm(1 * n_cols * sizeof(float));
+        __ubuf__ float* numerator_ub = (__ubuf__ float*)get_imm(2 * n_cols * sizeof(float));
+        __ubuf__ float* softmax_output_ub = (__ubuf__ float*)get_imm(3 * n_cols * sizeof(float));
+        
+        // Load input data directly into unified buffer
+        uint64_t elements_to_load = n_cols;
+        
+        // Load input data into unified buffer
+        for (uint64_t i = 0; i < elements_to_load; i++) {
+            row_ub[i] = input_ptr[row_start_ptr + i];
+        }
+        
+        // Fill remaining elements with -inf if needed (shouldn't be needed since we're using n_cols)
+        for (uint64_t i = elements_to_load; i < n_cols; i++) {
+            row_ub[i] = -3.402823e38f; // -inf
+        }
+        
+        // Find maximum value in the row
+        float max_val = row_ub[0];
+        for (uint64_t i = 1; i < n_cols; i++) {
+            if (row_ub[i] > max_val) {
+                max_val = row_ub[i];
+            }
+        }
+        
+        // Subtract maximum from all elements
+        for (uint64_t i = 0; i < n_cols; i++) {
+            row_minus_max_ub[i] = row_ub[i] - max_val;
+        }
+        
+        // Compute numerator (exp of row_minus_max)
+        for (uint64_t i = 0; i < n_cols; i++) {
+            numerator_ub[i] = scalar_expf(row_minus_max_ub[i]);
+        }
+        
+        // Compute sum of numerator (denominator)
+        float sum_val = 0.0f;
+        for (uint64_t i = 0; i < n_cols; i++) {
+            sum_val += numerator_ub[i];
+        }
+        
+        // Compute softmax output (numerator / denominator)
+        for (uint64_t i = 0; i < n_cols; i++) {
+            softmax_output_ub[i] = numerator_ub[i] / sum_val;
+        }
+        
+        // Copy output back to global memory
+        uint64_t output_row_start_ptr = row_idx * n_cols;
+        
+        // Store the result
+        for (uint64_t i = 0; i < n_cols; i++) {
+            output_ptr[output_row_start_ptr + i] = softmax_output_ub[i];
+        }
+    }
+}

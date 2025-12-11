@@ -26,13 +26,15 @@ class InputChecker(AgentMiddleware):
         self,
         *,
         cce_flags: dict,
+        kernel_path: str,
+        experiment: str,
         **kwargs
     ) -> None:
         super().__init__()
 
         self.cce_flags = cce_flags
-        self.kernel_path = kwargs.get('kernel_path')
-        self.experiment = kwargs.get('experiment')
+        self.kernel_path = kernel_path
+        self.experiment = experiment
 
     def wrap_tool_call(
         self,
@@ -66,7 +68,9 @@ class InputChecker(AgentMiddleware):
                         "messages": [
                             ToolMessage(
                                 content=message,
-                                tool_call_id=request.tool_call['id']
+                                tool_call_id=request.tool_call['id'],
+                                name=request.tool_call['name'],
+                                status="error"
                                 )
                             ],
                         "fsm_state_transition": -1 # for optimizer
@@ -83,7 +87,9 @@ class InputChecker(AgentMiddleware):
                         "messages": [
                             ToolMessage(
                                 content="Entry function is missing from the cce code!",
-                                tool_call_id=request.tool_call['id']
+                                tool_call_id=request.tool_call['id'],
+                                name=request.tool_call['name'],
+                                status="error"
                                 )
                             ],
                         "fsm_state_transition": -1
@@ -94,13 +100,13 @@ class InputChecker(AgentMiddleware):
                           You have been given a cce kernel which you should test with the provided input size and grid dim values.
                           The cpu_reference function logic must comply with the provided cce kernel.
                           ''').strip()
-            
+                        
             # Optimizer is not allowed to simplify code to tester
             if request.runtime.context["agent"] == "optimizer":
                 match = re.search(r"__VEC_SCOPE__", cce_code)
                 if not match:
                     message = dedent('''
-                                    The code in your final answer is not optimized!
+                                    The code provided to the tester is not optimized!
                                     Make sure to optimize the cce code using vector instructions such as `vlds` before outputing your final answer.
                                     ''').strip()
                     
@@ -108,7 +114,9 @@ class InputChecker(AgentMiddleware):
                         "messages": [
                             ToolMessage(
                                 content=message,
-                                tool_call_id=request.tool_call['id']
+                                tool_call_id=request.tool_call['id'],
+                                name=request.tool_call['name'],
+                                status="error"
                                 )
                             ],
                         "fsm_state_transition": -1
@@ -119,8 +127,8 @@ class InputChecker(AgentMiddleware):
                 task = dedent(f'''
                             You have been given a cce kernel which you should test with the provided input sizes and grid dim values.
                             The cpu_reference function logic MUST comply with the kernel stored in partition_{partition_number}.txt.
-                            ''').strip()
-            
+                            ''').strip()    
+                
             grid_dim = 1
             inputs_size = 64
             if 'grid_dim' in args:
@@ -141,7 +149,9 @@ class InputChecker(AgentMiddleware):
             if not cce_code:
                 return ToolMessage(
                     content="cce_code is a required field and connot be empty when calling debugger!",
-                    tool_call_id=request.tool_call['id']
+                    tool_call_id=request.tool_call['id'],
+                    name=request.tool_call['name'],
+                    status="error"
                     )
 
             with open(cce_file_temp, 'w') as f:
@@ -156,7 +166,9 @@ class InputChecker(AgentMiddleware):
 
                 return ToolMessage(
                     content=message,
-                    tool_call_id=request.tool_call['id']
+                    tool_call_id=request.tool_call['id'],
+                    name=request.tool_call['name'],
+                    status="error"
                     )
             
             # Check entry function is in the cce code
@@ -168,7 +180,9 @@ class InputChecker(AgentMiddleware):
             if not match:
                 return ToolMessage(
                         content="Entry function is missing from the cce code!",
-                        tool_call_id=request.tool_call['id']
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
                         )
 
             # If the optimizer agent is trying to call debugger, make sure it has optimized the code 
@@ -181,14 +195,16 @@ class InputChecker(AgentMiddleware):
                     
                     return ToolMessage(
                         content=message,
-                        tool_call_id=request.tool_call['id']
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
                         )
                 
             # Overwrite the task
             partition_number = request.runtime.context.get("partition_number", 0)
             task = dedent(f'''
-                          You have been given a transformed faulty cce kernel which is not correct. Please debug the kernel to ensure its correctness.
-                          The debugged kernel must have the vector operations same as in the transformed code and must implement the operation in the original cce kernel.
+                          You have been given a faulty cce kernel which is not correct. Please debug the kernel to ensure its correctness.
+                          The debugged kernel must use vector instructions to implement the logic in the original correct cce kernel.
                           The original correct cce kernel is stored in file partition_{partition_number}.txt.''').strip()
             modified_call = {**request.tool_call, "args": {"task": task, "cce_code": cce_code}}
             request = request.override(tool_call=modified_call)
@@ -199,7 +215,9 @@ class InputChecker(AgentMiddleware):
             if not os.path.exists(metadata_path):
                 return ToolMessage(
                         content="You must call the partitioner tool before calling optimizer!",
-                        tool_call_id=request.tool_call['id']
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
                         )
 
             with open(metadata_path, 'r') as f:
@@ -210,7 +228,9 @@ class InputChecker(AgentMiddleware):
             if partition_number >= total_partitions:
                 return ToolMessage(
                         content="All of the partitions have been optimized you should call combiner tool now!",
-                        tool_call_id=request.tool_call['id']
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
                         )
 
             args = request.tool_call['args']
@@ -226,7 +246,9 @@ class InputChecker(AgentMiddleware):
             if not host_code:
                 return ToolMessage(
                     content="host_code is a required field and cannot be empty when calling correctness_verifier!",
-                    tool_call_id=request.tool_call['id']
+                    tool_call_id=request.tool_call['id'],
+                    name=request.tool_call['name'],
+                    status="error"
                     )
             
             modified_call = {**request.tool_call, "args": {"host_code": host_code, "cce_code": request.runtime.context['test_file']}}

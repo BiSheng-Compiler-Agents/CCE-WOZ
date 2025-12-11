@@ -9,13 +9,35 @@ fi
 kernels=$(jq -r '.kernels[]' kernel_mas_langgraph/bash/tests.json)
 config=$(jq -r '.config' kernel_mas_langgraph/bash/tests.json)
 repeat=$(jq -r '.repeat' kernel_mas_langgraph/bash/tests.json)
+metric=$(jq -r '.metric' kernel_mas_langgraph/bash/tests.json)
+prohibited_kernels=$(jq -r '.prohibited_kernels[]' kernel_mas_langgraph/bash/tests.json)
 experiment_raw=$(jq -r '.experiment' kernel_mas_langgraph/bash/tests.json)
+ccec_path=$(jq -r '.ccec_path' kernel_mas_langgraph/bash/tests.json)
+export CCEC_PATH=$ccec_path
+if [[ $metric == "success" ]]; then
+    echo "Using success rate as metric..."
+elif [[ $metric == "pass" ]]; then
+    echo "Using pass as metric..."
+else
+    echo "Unknown metric!" >&2
+    exit 1
+fi 
 
-for kernel in ${kernels[@]}; do
-    for i in $(seq 1 $repeat); do
+for kernel in $kernels; do
+    dir="${kernel%/*}"
+    kernel_name="${dir##*/}"
+    echo $dir
+    for i in $(seq 0 $((repeat - 1))); do
         echo "Running kernel $kernel, Run number: $i..."
         experiment="$experiment_raw"_"$i"
-        python kernel_mas_langgraph/flow/run_kernel_mas.py --config $config --kernel_path $kernel --experiment $experiment
+        [ -d "kernel_mas_langgraph/outputs/$experiment/" ] && rm -r "kernel_mas_langgraph/outputs/$experiment/"
+        python kernel_mas_langgraph/flow/run_kernel_mas.py --config $config --kernel_path $kernel --experiment $experiment --prohibited_kernels $prohibited_kernels
+        if [[ $metric == "pass" ]]; then
+            if [ -e "kernel_mas_langgraph/outputs/$experiment/$dir/$kernel_name"_"kernel_optimizer_manager.cce" ]; then
+                echo "Congratulations! Translating $kernel_name was successfull."
+                break
+            fi
+        fi 
         echo "Running kernel $kernel in run $i successfully completed."       
     done
 done

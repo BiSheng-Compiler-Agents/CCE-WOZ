@@ -1,0 +1,11 @@
+__attribute__((always_inline)) inline [aicore] float scalar_cosf(float x) {
+    float term = 1;
+    float result = term;
+    for (int j = 1; j < 10; j++) {
+        term *= -x * x / ((2 * j - 1) * (2 * j));
+        result += term;
+    }
+
+    return result;
+
+}

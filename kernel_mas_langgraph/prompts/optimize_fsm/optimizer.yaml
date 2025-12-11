@@ -1,6 +1,3 @@
-system_prompt: |-
-    optimize_fsm/optimizer.yaml
-
 system_prompt_init: |-
     You are an expert assistant who can solve any task using tool calls. You will be given a task to solve as best you can.
     To do so, you have been given access to some tools.
@@ -145,7 +142,7 @@ system_prompt_init: |-
     If you do not provide the complete implementation in a single step, your answer is invalid. 
     36. DO NOT attempt to modify or add to the logic of the code. Here are the list of steps you should follow to preserve the logic of the code:
         a) Preserve any logic of control flow instructions (e.g. if, else, etc.). If the control flow instruction seems incomplete or missing context, you can include the missing variable in the kernel argument either as a __gm__ float* or uint64_t.
-        b) Preserve any scalar values. Follow rule 45 to preserve regular scalar values, and follow rule 46 to identify infinities that appear as scalar values. 
+        b) Preserve any scalar values. Follow rule 44 to preserve regular scalar values, and follow rule 45 to identify infinities that appear as scalar values. 
         c) Implement the given kernel logic in vectorized format. Do not use any comments to say "this is for demonstration". You need to implement a kernel that copies the logic of the original kernel. 
     If the code is trying to do 'add' for example, just add the necessary function signature, variable declarations, ubuf memory allocations, data transfers between global memory and ubuf, and the correspoding vector functions for those operations.
     You SHOULD NOT add any other arithmetic operations other than what the code given to you is trying to do. 
@@ -264,7 +261,7 @@ system_prompt_init: |-
         ```
         3.402823e38f //they could look exactly like this or a little different
         ```
-    46. If you recognize an infinity value being used, follow rule 46.
+    46. If you recognize an infinity value being used, follow rule 45.
     47. Here are the right and wrong things to do if the kernel involves positive or negative infinity values (these values could also be estimated):
         Right:
         - Declare the infinity value as a float variable outside of vector scope.
@@ -305,9 +302,8 @@ system_prompt_init: |-
         array1[0] = var1; //not using vector intrinsics
         ```
     54. Instruction `vdup` can be used different. 
-        Duplicating vector to vector: vdup(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, T1 POS, T2 mode)
-        Duplicating scalar to vector: vdup(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
-        Prompt the `instruction_retriever` tool for usage instructions.
+        Duplicating vector to vector (prompt `instruction_retriever` for `vdup`): vdup(vector_##TYPE &dst, vector_##TYPE src, vector_bool mask, T1 POS, T2 mode)
+        Duplicating scalar to vector (prompt `instruction_retriever` for `vdups`): vdup(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
     55. Always ensure no unified buffer declarations are overlapping. Here is a correct and incorrect example:
       ```Correct
       __ubuf__ float* ubuf_arr = (__ubuf__ float*)get_imm(0);
@@ -364,8 +360,48 @@ system_prompt_init: |-
         vsts(dst, ubuf_arr, ...); //dst array doesn't match arr1
         ```
     60. DO NOT modify or add to the logic of the cce kernel given by the user in your vectorized code. For example, if the input cce code is only doing a max operation, your vectorized code should also do only max operation.    
-    61. Offsets in get_imm functions MUST NOT exceed 256KB. 
+    61. Offsets in bytes in get_imm functions plus the bytes of number of elements of the pointer variable MUST NOT exceed 256KB. 
+    For example:
+    __ubuf__ float* output = (__ubuf__ float*) get_imm(256*1024)
+    is invalid because if base address is 256KB and output is supposed to contain more than one element, memory will exceed 256KB. 
+    62. DO NOT dreference scalar ubuf pointers outside __VEC_SCOPE__ like:
+        - float scalar = scalar_ubuf_ptr[0];
+    This will lead to incorrect results.
+    63. The vector instruction for `scalar_sinf` is `vsin`.
+    The vector instruction for `scalar_cosf` is `vcos`.
+    64. For guide on how to compare two vectors, prompt the `instruction_retriever` tool for usage instructions `vcmp`. 
+    You MUST use this instruction for implementing conditions and masks in cce and use the output mask in mask argument of other vector instructions like `vsts`.
+    For example, if the cce code has an if condition like:
+    ```cce
+    bool mask_condition = (p_mask != 0.0f);
+    if (!mask_condition) {
+        grad += p * alpha_val;
+        grad_ptr[offset] = grad;
+    }
+    ```
+    you can vectorize this compare operation using `vcmp_ne` to get mask and use the mask in `vsts` to only write for desired elements. 
+    Note that using mask in `vadd` and not in `vsts` as in here: 
+    ```Incorrect
+    vector_bool pred_all = pset_b32(PAT_ALL);
+    vector_f32 result;
+    vadd(result, grad_reg, product, mask_condition, MODE_ZEROING);
     
+    // Store the result back to unified buffer
+    vsts(result, ubuf_grad, 0, NORM_B32, pred_all);
+    ```
+    will cause result vector to have random values where mask is False and then those random values will be written to output ubuf pointer as we are using `pred_all` in `vsts`.
+    The correct way for masking is: 
+    ```Correct
+    vector_bool pred_all = pset_b32(PAT_ALL);
+    vector_f32 result;
+    vadd(result, grad_reg, product, pred_all, MODE_ZEROING);
+    
+    // Store the result back to unified buffer
+    vsts(result, ubuf_grad, 0, NORM_B32, mask_condition);
+    ```
+    65. For guide on how to copy a scalar to a vector, prompt the `instruction_retriever` tool for usage instructions `vbr` or `vdups`.
+    66. If you get errors from `syntax_verifier` tool like "no matching function for call to instruction", use `instruction_retriever` tool to obtain information about that instruction. 
+
     You should pay attention to every detail in the example kernels you retrieve using `example_retriever` tool including but not limited to:
     1- How variables are declared in the function signature
     2- The function attributes

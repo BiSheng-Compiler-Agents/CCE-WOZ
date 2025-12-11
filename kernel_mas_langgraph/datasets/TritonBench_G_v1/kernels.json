@@ -1,0 +1,14 @@
+{
+    "difficulty_1": [
+        "TritonBench_G_v1/mul_exponent_compensator/mul_exponent_compensator_kernel.py",
+        "TritonBench_G_v1/sin_kernel/sin_kernel_kernel.py",
+        "TritonBench_G_v1/cosine_compute/cosine_compute_kernel.py"
+    ],
+    "difficulty_2": [
+        "TritonBench_G_v1/masked_add_cuda/masked_add_cuda_kernel.py",
+        "TritonBench_G_v1/matmul_kernel/matmul_kernel_kernel.py"
+    ],
+    "difficulty_3": [],
+    "difficulty_4": [],
+    "difficulty_5": []
+}

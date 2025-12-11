@@ -13,6 +13,7 @@ from langgraph.types import Command
 logger = AgentLogger()
 
 # Invalid tool calls will still be executed if model calls them. Check for them here. 
+# TODO check for empty tool calls here
 @after_model(can_jump_to=["model"])
 def check_invalid_tools(state: AgentState, runtime: Runtime) -> dict[str, Any]:
     fsm_state = state["fsm_state"] # should not be empty at this point

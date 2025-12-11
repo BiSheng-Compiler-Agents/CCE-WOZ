@@ -1,0 +1,82 @@
+__attribute__((always_inline)) inline [aicore] void vsin(vector_f32& v_result, vector_f32& v_x, vector_bool pred) {           
+    // Initialize result and term
+    v_result = v_x;
+    vector_f32 v_term = v_x;
+    vector_f32 v_x_squared;
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vector_f32 v_denominator;
+    vbr(v_denominator, 6.0f);
+    vector_f32 v_neg_one;
+    vbr(v_neg_one, -1.0f); 
+    vector_f32 v_neg_x_squared;
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vector_f32 v_div_result;
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 20.f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 42.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 72.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 110.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 156.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 210.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 272.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+
+    vmul(v_x_squared, v_x, v_x, pred, MODE_ZEROING);
+    vbr(v_denominator, 342.0f);
+    vbr(v_neg_one, -1.0f); 
+    vmul(v_neg_x_squared, v_x_squared, v_neg_one, pred, MODE_ZEROING);
+    vdiv(v_div_result, v_neg_x_squared, v_denominator, pred, MODE_ZEROING);
+    vmul(v_term, v_term, v_div_result, pred, MODE_ZEROING);
+    vadd(v_result, v_result, v_term, pred, MODE_ZEROING);
+                    
+}

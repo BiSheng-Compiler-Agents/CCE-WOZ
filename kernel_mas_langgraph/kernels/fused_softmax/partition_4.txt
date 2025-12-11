@@ -1,0 +1,3 @@
+        for (uint64_t i = 0; i < 64 && i < n_cols; i++) {
+            sum_val += numerator[i];
+        }

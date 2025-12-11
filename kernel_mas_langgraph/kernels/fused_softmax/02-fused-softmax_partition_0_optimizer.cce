@@ -1,0 +1,74 @@
+#ifndef DT
+#define DT float
+#endif
+
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
+
+extern "C" __global__ [aicore] void partition_0(__gm__ DT* output_ptr, __gm__ DT* input_ptr, __gm__ uint64_t* row_start_ptr, uint64_t row_idx, uint64_t n_cols) {
+    // Allocate unified buffer memory for our operations
+    __ubuf__ DT* row_data = (__ubuf__ DT*)get_imm(0);
+    
+    // Copy input data to unified buffer
+    copy_gm_to_ubuf(row_data, input_ptr + row_start_ptr[0], 0, 1, (n_cols * sizeof(DT) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        vector_bool pred;
+        
+        // Process data in vectorized chunks
+        uint16_t loop_count = (n_cols + VL_T - 1) / VL_T;
+        for (uint16_t j = 0; j < loop_count; ++j) {
+            uint32_t elements_to_process = min(VL_T, n_cols - j * VL_T);
+            pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            
+            // Load data into vector
+            vector_f32 vreg_data;
+            vlds(vreg_data, row_data, j * VL_T, NORM);
+            
+            // Store data back to output (using unified buffer address space)
+            vsts(vreg_data, row_data, j * VL_T, NORM_B32, pred);
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    
+    // Fill remaining elements with -FLT_MAX
+    __ubuf__ DT* fill_val = (__ubuf__ DT*)get_imm(256); // Offset for scalar value
+    copy_gm_to_ubuf(fill_val, input_ptr + row_start_ptr[0], 0, 1, 1, 0, 0); // Copy the scalar value
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        vector_bool pred;
+        
+        // Create vector with -FLT_MAX
+        vector_f32 vreg_fill;
+        vbr(vreg_fill, -3.402823e38f);
+        
+        // Fill remaining elements
+        uint16_t loop_count = (64 - n_cols + VL_T - 1) / VL_T;
+        for (uint16_t j = 0; j < loop_count; ++j) {
+            uint32_t elements_to_process = min(VL_T, (64 - n_cols) - j * VL_T);
+            if (elements_to_process > 0) {
+                pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                
+                // Store fill value back to output
+                vsts(vreg_fill, row_data, (n_cols + j * VL_T), NORM_B32, pred);
+            }
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(output_ptr, row_data, 0, 1, (64 * sizeof(DT) + 31) / 32, 0, 0);
+}

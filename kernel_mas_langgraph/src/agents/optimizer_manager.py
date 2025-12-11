@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 import os
 from kernel_mas_langgraph import OUTPUT_PATH
 from langgraph.errors import GraphRecursionError
+from kernel_mas_langgraph.src.utils import TaskFailedError
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -69,7 +70,7 @@ class OptimizerManager(BaseAgent):
     @property
     def agent_call(self):
         @tool(name_or_callable="optimizer_manager", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, cce_code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
 
             """
@@ -80,18 +81,29 @@ class OptimizerManager(BaseAgent):
             cce_file = os.path.join(output_dir, file_name)
 
             user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
-            for _ in range(self.num_retries):
+            for i in range(self.num_retries):
                 try:
                     self.logger.log_task(user_message, self.agent.name)
                     result = self.agent.invoke({
                         "messages": [{"role": "user", "content": user_message}]
                     },
-                    context={"agent": "optimizer_manager"}
+                    context={
+                        "agent": "optimizer_manager",
+                        "recursion_limit": self.recursion_limit,
+                        "time_limit": self.time_limit
+                        }
                     )
                     break
                 except GraphRecursionError:
+                    if self.prompt_optimizer and i < self.num_retries - 1:
+                        self.logger.log_human_messages("Running prompt optimizer...")
+                        self._optimize_prompt(config=runtime.config, iteration=i, key='combined')
+                        self.logger.log_human_messages("Running prompt optimizer successfully completed!")
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
+                if self.terminate_when_failed:
+                    raise TaskFailedError(f"Optimizer manager agent failed its task after {self.num_retries} retries!")   
+
                 return Command(update={
                     "messages": [
                         ToolMessage(
@@ -100,7 +112,7 @@ class OptimizerManager(BaseAgent):
                             )
                         ],
                     "optimized": False,
-                    "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
+                    "fsm_state_transition": 0,
                     })
 
             final_answer = result["messages"][-1].content

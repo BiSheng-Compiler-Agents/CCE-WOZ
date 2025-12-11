@@ -24,8 +24,6 @@ class ExampleRetrieverTool(BaseTool):
     def __init__(self, doc_paths: List[str], split: bool=False,
                 topk: int = 10, retriever: str = "bm25",
                 language: str = None,
-                tool_call_limit = 15,
-                cooldown_limit = 40,
                 **kwargs
                 ):
 
@@ -118,10 +116,6 @@ class ExampleRetrieverTool(BaseTool):
             raise NotImplementedError
         
         self.topk = topk
-        self.tool_calls = 0
-        self.tool_call_limit = tool_call_limit
-        self.cooldown_limit = cooldown_limit
-        self.cooldown_start = None
         
     def _split_pages(self, docs: List[Document], language: str = None, **kwargs):
         """
@@ -155,18 +149,6 @@ class ExampleRetrieverTool(BaseTool):
     def _retrieve(self, query: str) -> str:
         """Execute the retrieval based on the provided query."""
 
-        time_now = time.time()
-        if self.cooldown_start:
-            time_diff = time_now - self.cooldown_start 
-            if time_diff >= self.cooldown_limit:
-                self.tool_calls = 0
-                self.cooldown_start = None
-        if self.tool_calls > self.tool_call_limit:
-            if self.cooldown_start is None:
-                self.cooldown_start = time.time()
-            return "TOOL_LIMIT_REACHED"
-
-        self.tool_calls += 1
         if not isinstance(query, str):
             return "Your search query must be a string"
 
@@ -236,26 +218,10 @@ class InstructionRetrieverTool(BaseTool):
 
         # Initialize the retriever with our processed documents
         self.retriever = docs
-        self.tool_calls = 0
-        self.tool_call_limit = tool_call_limit
-        self.cooldown_limit = cooldown_limit
-        self.cooldown_start = None
 
     def _retrieve(self, query: str) -> str:
         """Execute the retrieval based on the provided query."""
 
-        time_now = time.time()
-        if self.cooldown_start:
-            time_diff = time_now - self.cooldown_start 
-            if time_diff >= self.cooldown_limit:
-                self.tool_calls = 0
-                self.cooldown_start = None
-        if self.tool_calls > self.tool_call_limit:
-            if self.cooldown_start is None:
-                self.cooldown_start = time.time()
-            return "TOOL_LIMIT_REACHED"
-
-        self.tool_calls += 1
         if not isinstance(query, str):
             return "Your search query must be a string!"
 

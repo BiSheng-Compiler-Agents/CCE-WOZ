@@ -1,0 +1,35 @@
+#ifndef VL_T
+#define VL_T (256/sizeof(float))
+#endif
+
+extern "C" __global__ [aicore] void partition_3(__gm__ float* numerator, __gm__ float* row_minus_max, uint64_t n_cols) {
+    __ubuf__ float* ubuf_row_minus_max = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* ubuf_numerator = (__ubuf__ float*)get_imm(n_cols * sizeof(float));
+    
+    copy_gm_to_ubuf(ubuf_row_minus_max, row_minus_max, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    uint16_t loop_count = (n_cols + VL_T - 1) / VL_T;
+    
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        
+        for (uint16_t j = 0; j < loop_count; ++j) {
+            uint32_t elements_to_process = min(VL_T, n_cols - j * VL_T);
+            vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            
+            vector_f32 vreg_input;
+            vector_f32 vreg_output;
+            
+            vlds(vreg_input, ubuf_row_minus_max, j * VL_T, NORM);
+            vexp(vreg_output, vreg_input, pred, MODE_ZEROING);
+            vsts(vreg_output, ubuf_numerator, j * VL_T, NORM_B32, pred);
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    copy_ubuf_to_gm(numerator, ubuf_numerator, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+}

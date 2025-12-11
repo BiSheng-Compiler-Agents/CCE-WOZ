@@ -324,53 +324,126 @@ if __name__ == "__main__":
         "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
         "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
     }
-    host_code = 'host_template.cpp'
-    cce_code = '''
-    #define VL_t (256/sizeof(float))
+    host_code = dedent('''
+        #include <random>
+        #include <vector>
+        #include <algorithm>
+        #include <cmath>
 
-    extern "C" __global__ [aicore] void add_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, __gm__ float* output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE){
-        uint64_t pid = block_idx;
-        uint64_t block_start = pid * BLOCK_SIZE;
-        uint64_t num_elements_to_process = min(BLOCK_SIZE, n_elements - block_start);
+        // define grid_dim
+        #define grid_dim 1
 
-        __ubuf__ float* x_ubuf = (__ubuf__ float*)get_imm(0);
-        __ubuf__ float* y_ubuf = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(float));
-        __ubuf__ float* output_ubuf = (__ubuf__ float*)get_imm(2 * BLOCK_SIZE * sizeof(float));
+        // initialize function
+        std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, uint32_t> initialize()
+        {
+            uint32_t n_cols = 64;
+            std::vector<float> output_ptr(n_cols);
+            std::vector<float> input_ptr(n_cols);
+            std::vector<float> max_val_ptr(1);
+            std::vector<float> sum_val_ptr(1);
+            
+            std::mt19937 rng(std::random_device{}());
+            std::uniform_real_distribution<float> dist(0.0f, 1.0f);
 
-        copy_gm_to_ubuf(x_ubuf, x_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
-        copy_gm_to_ubuf(y_ubuf, y_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
-
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-
-        uint16_t inner_loopcount = (num_elements_to_process + VL_t - 1) / VL_t;
-
-        __VEC_SCOPE__{
-            vector_bool preg_all = pset_b32(PAT_ALL);
-
-            for (uint16_t j = 0; j < inner_loopcount; ++j)
-            {
-                vector_f32 vreg_x;
-                vector_f32 vreg_y;
-                vector_f32 vreg_result;
-                uint32_t offset = j * VL_t;
-
-                vlds(vreg_x, x_ubuf, offset, NORM);
-                vlds(vreg_y, y_ubuf, offset, NORM);
-                vadd(vreg_result, vreg_x, vreg_y, preg_all, MODE_ZEROING);
-                vsts(vreg_result, output_ubuf, offset, NORM_B32, preg_all);
+            // Initialize input array with random values
+            for (uint32_t i = 0; i < n_cols; i++) {
+                input_ptr[i] = dist(rng);
             }
+            
+            // Initialize max_val and sum_val with some values
+            max_val_ptr[0] = 1.0f;
+            sum_val_ptr[0] = 1.0f;
+
+            return std::make_tuple(output_ptr, input_ptr, max_val_ptr, sum_val_ptr, n_cols);
         }
 
-        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
-        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        // cpu_reference function
+        void cpu_reference(std::vector<float>& output_ptr, std::vector<float>& input_ptr, std::vector<float>& max_val_ptr, std::vector<float>& sum_val_ptr, uint32_t n_cols)
+        {
+            float max_val = max_val_ptr[0];
+            float sum_val = sum_val_ptr[0];
+            
+            // Perform softmax operation on CPU
+            for (uint32_t i = 0; i < n_cols; i++) {
+                float diff = input_ptr[i] - max_val;
+                float numerator = std::exp(diff);
+                float softmax_output = numerator / sum_val;
+                output_ptr[i] = softmax_output;
+            }
+        }
+    ''')
+    cce_code = dedent('''
+        #ifndef DT
+        #define DT float
+        #endif
 
-        copy_ubuf_to_gm(output_ptr + block_start, output_ubuf, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+        #ifndef VL_T
+        #define VL_T (256/sizeof(DT))
+        #endif
 
-        set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
-    }
-    '''
+        extern "C" __global__ [aicore] void partition_3(__gm__ float* output_ptr, __gm__ float* input_ptr, __gm__ float* max_val_ptr, __gm__ float* sum_val_ptr, uint64_t n_cols) {
+            // Allocate unified buffer memory for our operations
+            __ubuf__ float* ubuf_data = (__ubuf__ float*)get_imm(0);
+            __ubuf__ float* ubuf_max = (__ubuf__ float*)get_imm(n_cols * sizeof(float));
+            __ubuf__ float* ubuf_sum = (__ubuf__ float*)get_imm(2 * n_cols * sizeof(float));
+            __ubuf__ float* ubuf_result = (__ubuf__ float*)get_imm(3 * n_cols * sizeof(float));
+            
+            // Copy data from global memory to unified buffer
+            copy_gm_to_ubuf(ubuf_data, input_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+            copy_gm_to_ubuf(ubuf_max, max_val_ptr, 0, 1, 1, 0, 0);
+            copy_gm_to_ubuf(ubuf_sum, sum_val_ptr, 0, 1, 1, 0, 0);
+            
+            set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            
+            // Get the scalar values from unified buffer
+            float max_val = ubuf_max[0];
+            float sum_val = ubuf_sum[0];
+            
+            __VEC_SCOPE__ {
+                vector_bool pred_all = pset_b32(PAT_ALL);
+                vector_f32 vreg_diff;
+                vector_f32 vreg_numerator;
+                vector_f32 vreg_softmax_output;
+                
+                uint16_t loop_count = (n_cols + VL_T - 1) / VL_T;
+                
+                for (uint16_t j = 0; j < loop_count; ++j) {
+                    uint32_t elements_to_process = min(VL_T, n_cols - j * VL_T);
+                    vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                    
+                    // Load data
+                    vlds(vreg_diff, ubuf_data + j * VL_T, 0, NORM);
+                    
+                    // Subtract max_val from each element (broadcast scalar)
+                    vector_f32 vreg_max;
+                    vbr(vreg_max, max_val);
+                    vsub(vreg_diff, vreg_diff, vreg_max, pred, MODE_ZEROING);
+                    
+                    // Calculate exponential
+                    vexp(vreg_numerator, vreg_diff, pred);
+                    
+                    // Divide by sum_val (broadcast scalar)
+                    vector_f32 vreg_sum;
+                    vbr(vreg_sum, sum_val);
+                    vdiv(vreg_softmax_output, vreg_numerator, vreg_sum, pred, MODE_ZEROING);
+                    
+                    // Store result to unified buffer
+                    vsts(vreg_softmax_output, ubuf_result + j * VL_T, 0, NORM_B32, pred);
+                }
+            }
+            
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+            
+            // Copy result back to global memory
+            copy_ubuf_to_gm(output_ptr, ubuf_result, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+        }
+    ''')
+    temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
+    test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
+    with open(test_file, 'w') as f:
+        f.write(cce_code)
     os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
     os.environ["SSH_USERNAME"] = "HwHiAiUser"
     os.environ["SSH_HOSTIP"] = "10.123.165.50"
@@ -379,5 +452,5 @@ if __name__ == "__main__":
     verifier = CorrectnessTool(cce_flags, gpp_flags, experiment='debug_partition1',
                                kernel_path='flash_attention/add.cce'
                                )
-    message = verifier.forward(host_code, cce_code)
+    status, host_code_full, correct, message = verifier._run_verify(host_code, test_file)
     print(message)

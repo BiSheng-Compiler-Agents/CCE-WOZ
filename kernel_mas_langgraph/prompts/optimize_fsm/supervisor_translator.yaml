@@ -55,3 +55,7 @@ system_prompt: |-
     Incorrect usage: __ubuf__ float q_ub[256] = (__ubuf__ float*)get_imm(offset); 
     DO NOT allow/suggest usage of constant size arrays.
     26. ANY ubuf memory pointer MUST first be defined using `get_imm()` function. Any other definition for ubuf memory pointers is invalid. 
+    27. The ONLY data types for variables in agent's generated cce kernel should be either __gm__ float* or uint64_t.
+    For float scalar varaibles, instruct the agent to define them as __gm__ float* and dereference them inside the kernel. 
+    Every other vector variable should also have __gm__ float* data type.  
+    You, the supervisor, MUST ALWAYS check for these data types and instruct the agent to correct them if wrong. 

@@ -1,0 +1,26 @@
+#define grid_dim 32
+#define EPSILON 1e-4
+
+std::tuple<std::vector<float>, std::vector<float>, int, int> readIOFiles(bool read_inputs)
+{
+    std::string folder;
+    if (read_inputs) {
+        folder = "./input_data/";
+    } else {
+        folder = "./golden_data/";
+    }
+    std::string fileName;
+    std::ifstream ifs;
+    std::ifstream::pos_type fileSize;
+
+    fileName = folder + "a.data";
+    std::vector<float> a = readFile<std::vector<float>>(fileName);
+    fileName = folder + "b.data";
+    std::vector<float> b = readFile<std::vector<float>>(fileName);
+    fileName = folder + "block_size.data";
+    int block_size = readFile<int>(fileName);
+    fileName = folder + "n_elements.data";
+    int n_elements = readFile<int>(fileName);
+
+    return std::make_tuple(a, b, n_elements, block_size);
+}

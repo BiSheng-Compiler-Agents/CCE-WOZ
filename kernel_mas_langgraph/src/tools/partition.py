@@ -134,6 +134,9 @@ class PartitionTool(BaseTool):
         output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
         os.makedirs(output_dir, exist_ok=True)
 
+        if not partitions:
+            return True, "No partitions are found!"
+
         messages = []
         metadata = {}
         for i, (p, s, e) in enumerate(partitions):
@@ -146,7 +149,7 @@ class PartitionTool(BaseTool):
         
         json_file = os.path.join(output_dir, 'metadata.json')
         with open(json_file, 'w') as f:
-                 json.dump(metadata, f, indent=4)
+            json.dump(metadata, f, indent=4)
         logger.info(f'Invoking the the partitioning tool successfully completed.')  
 
         message = "".join(
@@ -193,7 +196,8 @@ class PartitionTool(BaseTool):
                 new_result = []
                 for node in result:
                     _, _, _, type, unit, children, _ = node
-                    if children:  # if children exist, replace node with children
+                    condition = any([c[3] == "Loop" for c in children] if children else [False]) # check if there is any children labeled loop 
+                    if children and condition:  # if children exist, replace node with children
                         new_result.extend(children)
                     else:
                         new_result.append(node)
@@ -354,15 +358,15 @@ class PartitionTool(BaseTool):
 
         # Remove duplicate partitions and get source code for each partition
         partitions, max_line = PartitionTool.process_partitions(partition_json, cce_code_lines, offset)
-
-        if cover_mode == 'max':
-            partitions = PartitionTool._max_partitions(partitions, max_line, kfold)
-        elif cover_mode == 'min':
-            partitions = PartitionTool._min_partitions(partitions, max_line)
-        elif cover_mode == 'default':
-            partitions = [p for p, _, _, _, _, _ in partitions]
-        else:
-            raise NotImplementedError
+        if partitions:
+            if cover_mode == 'max':
+                partitions = PartitionTool._max_partitions(partitions, max_line, kfold)
+            elif cover_mode == 'min':
+                partitions = PartitionTool._min_partitions(partitions, max_line)
+            elif cover_mode == 'default':
+                partitions = [p for p, _, _, _, _, _ in partitions]
+            else:
+                raise NotImplementedError
 
         return partitions, None
     
@@ -460,7 +464,9 @@ class TSPTool(BaseTool):
         query = Query(self.ts_language, TSPTool.QUERIES[self.query_type])
         cursor = QueryCursor(query)
         patterns = cursor.captures(tree.root_node)
-        code_partitions = [(code[p.start_byte:p.end_byte].decode(), p.start_point.row + 1, p.end_point.row + 1) for p in patterns[self.query_type]]
+        code_partitions = []
+        if patterns:
+            code_partitions = [(code[p.start_byte:p.end_byte].decode(), p.start_point.row + 1, p.end_point.row + 1) for p in patterns[self.query_type]]
 
         return code_partitions
 
@@ -580,11 +586,11 @@ if __name__ == "__main__":
     from argparse import ArgumentParser
     from kernel_mas_langgraph import DATASET_PATH
     parser = ArgumentParser()
-    parser.add_argument('--kernel', required=False, default="02-fused-softmax_memory_translator.cce", type=str, help="Path to the cce kernel source code to partition.")
+    parser.add_argument('--kernel', required=False, default="test.cce", type=str, help="Path to the cce kernel source code to partition.")
     args = parser.parse_args()
 
     cce_flags = {
-        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+        "compiler_flags": ["-c", "--cce-aicore-only", "-O0", "-std=c++17",
         "--cce-aicore-arch=dav-m300",
         "-mllvm", "-cce-aicore-function-stack-size=16000",
         "-mllvm", "-cce-aicore-fp-ceiling=2",
@@ -594,13 +600,13 @@ if __name__ == "__main__":
         "includes": ["/usr/include/c++/12",
         "/usr/include/x86_64-linux-gnu/c++/12"],
         "custom_includes": ["scalar_cce_kernels/expf.cce",
-            "scalar_cce_kernels/exp2f.cce",
-            "scalar_cce_kernels/logf.cce"]
+                            "scalar_cce_kernels/exp2f.cce",
+                            "scalar_cce_kernels/logf.cce"]
     }
-    tsp = TSPTool(language='cpp', partition_type="maxsize", query_type="forloop",
-                  save_partitions=True,
-                  kernel_path="flash_attention/flash_attention_kernel_translator.cce",
-                  experiment='test_partition')
+    # tsp = TSPTool(language='cpp', partition_type="maxsize", query_type="forloop",
+    #               save_partitions=True,
+    #               kernel_path="test.cce",
+    #               experiment='test_partition')
 
     with open(os.path.join(DATASET_PATH, args.kernel), 'r') as f:
         kernel = f.read()
@@ -613,6 +619,6 @@ if __name__ == "__main__":
                                 kernel_path=args.kernel,
                                 min_size=1,
                                 experiment='test3')
-    partitions = partitioner._run_partition(kernel)
+    _, partitions = partitioner._run_partition(kernel)
     print(partitions)
     

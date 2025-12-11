@@ -1,0 +1,51 @@
+#ifndef DT
+#define DT float
+#endif
+
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
+
+extern "C" __global__ [aicore] void partition_2(__gm__ float* output_ptr, __gm__ float* input_ptr, __gm__ float* max_val_ptr, uint64_t n_cols) {
+    // Allocate unified buffer memory
+    __ubuf__ float* row_data = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* row_minus_max = (__ubuf__ float*)get_imm(64 * sizeof(float));
+    __ubuf__ float* max_val_ubuf = (__ubuf__ float*)get_imm(2 * 64 * sizeof(float));
+    
+    // Copy data from global memory to unified buffer
+    copy_gm_to_ubuf(row_data, input_ptr, 0, 1, (64 * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(max_val_ubuf, max_val_ptr, 0, 1, 1, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    __VEC_SCOPE__ {
+        // Load max_val into a vector using vbr
+        vector_f32 max_val_vec;
+        vbr(max_val_vec, max_val_ubuf[0]);
+        
+        // Process in chunks of VL_t elements
+        uint16_t loop_count = (64 + VL_T - 1) / VL_T;
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = min(VL_T, 64 - i * VL_T);
+            vector_bool pred = (elements_to_process == VL_T) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+            
+            // Load row_data elements
+            vector_f32 data_vec;
+            vlds(data_vec, row_data, i * VL_T, NORM);
+            
+            // Perform vector subtraction
+            vector_f32 result_vec;
+            vsub(result_vec, data_vec, max_val_vec, pred);
+            
+            // Store result - vsts requires base address in ubuf, not the array itself
+            vsts(result_vec, row_minus_max, i * VL_T, NORM_B32, pred);
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(output_ptr, row_minus_max, 0, 1, (64 * sizeof(float) + 31) / 32, 0, 0);
+}

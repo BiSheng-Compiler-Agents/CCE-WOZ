@@ -1,6 +1,6 @@
 from .model_calls import dynamic_model, add_context
 from .fsm import FSM
-from .before_model import trim_messages, check_final_answer, step_counter
+from .before_model import Trimming, check_final_answer, step_counter
 from .after_agent import check_agent_output
 from .after_model import check_invalid_tools
 from .supervisor import Supervisor
@@ -32,7 +32,7 @@ __all__ = [
     "FSM",
     "dynamic_model",
     "add_context",
-    "trim_messages",
+    "Trimming",
     "dynamic_system_prompt",
     "ToolCallLimitMiddleware",
     "ModelCallLimitMiddleware",

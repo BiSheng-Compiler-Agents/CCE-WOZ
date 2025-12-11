@@ -528,9 +528,6 @@ vdup: |-
     ```
     vdup(dst, src, preg_all, POS_LOWEST, MODE_ZEROING); // duplicate lowest element in src to all active lanes in dst, zeroing all active lanes according to preg_all
     ```
-    ``` Duplicating entire lane with one value
-    vdup(dst, src[0], preg_all, POS_LOWEST, MODE_ZEROING);    
-    ```
 
 vcmax: |-
   Instruction Syntax:
@@ -584,7 +581,7 @@ vcadd: |-
 
 vdups: |-
   Instruction Syntax:
-    - vdups(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
+    - vdup(vector_##TYPE &dst, STYPE src, vector_bool mask, T mode)
   Function Description:
     - Duplicate one single value in the chosen (highest or lowest) element position of source vector register to all active element in the destination Vector Register.
   Parameter Description:
@@ -600,7 +597,7 @@ vdups: |-
       - Is the Predication Mode indicator, it can only be "MODE_MERGING" or "MODE_ZEROING"
   Working Example(s):
     ``` Template
-    vdups(dst, scalar, preg_all, MODE_ZEROING); // duplicate scalar to all active elements in dst, zeroing all active lanes according to preg_all
+    vdup(dst, scalar, preg_all, MODE_ZEROING); // duplicate scalar to all active elements in dst, zeroing all active lanes according to preg_all
     ``` 
     ``` Example with f32, v64 vectors:
     //pretend preg is defined
@@ -609,6 +606,72 @@ vdups: |-
 
     __VEC_SCOPE__ {
       vector_f32 vreg;
-      vdups(vreg, scalar_val, preg, MODE_ZEROING); // duplicate scalar_val to all active elements in vreg, zeroing all active lanes according to preg
+      vdup(vreg, scalar_val, preg, MODE_ZEROING); // duplicate scalar_val to all active elements in vreg, zeroing all active lanes according to preg
     }
+    ```
+
+vsin: |-
+  Instruction Syntax:
+    - vsin(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_bool mask)
+  Function Description:
+    - Vector sine Instruction. 
+    - Perform element-wise sin for every active elements in src0, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+  Working Example(s):
+    vector_f32 vreg_1, vreg_dst;
+    vsin(vreg_dst, vreg_1, mask); // all two vector registers must be vector_f32 type
+
+vcos: |-
+  Instruction Syntax:
+    - vcos(vector_##TYPE1 &dst, vector_##TYPE1 src0, vector_bool mask)
+  Function Description:
+    - Vector cosine Instruction. 
+    - Perform element-wise cos for every active elements in src0, and write the result into dst.
+  Parameter Description:
+    - dst (input type: vector_##TYPE1 &):
+      - Is the destination Vector Register name.
+      - ##TYPE1: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src0 (input type: vector_##TYPE1):
+      - Is the source 0 Vector Register name.
+      - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
+    - mask (input type: vector_bool):
+      - Is the Predicate Register name.
+  Working Example(s):
+    vector_f32 vreg_1, vreg_dst;
+    vcos(vreg_dst, vreg_1, mask); // all two vector registers must be vector_f32 type
+
+
+vcmp: |-
+  Instruction Syntax:
+    - vcmp_##OP(vector_bool &dst, vector_##T src1, vector_##T src2, vector_bool mask)
+  Function Description:
+    - Perform element-wise comparison for every active elements in vectors src1 and src2, and write the boolean result into destination vector dst.
+    The inactive elements in the destination vector are set to zero.
+  Parameter Description:
+    - ##OP: Indicates comparison type. Can be one of the following: 
+      - eq: equal to.
+      - ne: not equal to.
+      - lt: less than.
+      - gt: greater than.
+      - ge: greater than or equal to.
+      - le: less than or equal to.
+    - dst (input type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - src (input type: vector_##TYPE):
+      - Is the source vector register name.
+      - ##TYPE: Is the type of vector register, it can be u8, s8, u16, s16, f16, u32, s32, or f32.
+    - mask (input type: vector_bool):
+      - Is the Predicate Register Name.
+  Working Example(s):
+    ```
+    vcmp_ne(dst, src1, src2, pred_all); // compares src1 to src2 element-wise (ne checks if the elements are not equal) and writes the result to dst for active lanes indicated by pred_all mask
     ```

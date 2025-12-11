@@ -77,14 +77,77 @@ scalar_logf: |-
       }
 
       frexpf(x, &m, &expt);
+      if (m < 0.70710677f) {
+          m *= 2.0f;
+          expt -= 1;
+      }
+
       float f = m - 1.0f;
       float f2 = f * f;
       float f3 = f2 * f;
-      float log_m = f - 0.5f * f2 + 0.3333333f * f3;  // cubic polynomial
+      float f4 = f2 * f2;
+      float f5 = f3 * f2;
+      float f6 = f3 * f3;
 
-      y = log_m + expt * 0.693147180559945f; // ln(2)
+      float log1pf =
+            f
+          - 0.5f * f2
+          + 0.333333343f * f3
+          - 0.25f * f4
+          + 0.2f * f5
+          - 0.166666672f * f6;
+
+      // ln(2) in float
+      const float LN2 = 0.693147182f;
+
+      y = log1pf + expt * LN2;
       return y;
   }
+
+scalar_sinf: |-
+  Instruction Syntax:
+    - Xd = scalar_sinf(Xn)
+  Function Description:
+    - This instruction calculates the sin(Xn) of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+  Working Example*(s):
+    - output = scalar_sinf(input); 
+  Implementation:
+    __attribute__((always_inline)) inline [aicore] float scalar_sinf(float x) {
+        float term = x;
+        float result = term;
+        for (int j = 1; j < 10; j++) {
+            term *= -x * x / ((2 * j) * (2 * j + 1));
+            result += term;
+        }
+
+        return result; 
+    }
+
+scalar_cosf: |-
+  Instruction Syntax:
+    - Xd = scalar_cosf(Xn)
+  Function Description:
+    - This instruction calculates the cos(Xn) of float variable Xn and stores it in Xd.
+  Parameter Description:
+    - Xn:
+      - Xn is the first source operand.
+  Working Example*(s):
+    - output = scalar_cosf(input); 
+  Implementation:
+    __attribute__((always_inline)) inline [aicore] float scalar_cosf(float x) {
+        float term = x;
+        float result = term;
+        for (int j = 1; j < 10; j++) {
+            term *= -x * x / ((2 * j - 1) * (2 * j));
+            result += term;
+        }
+
+        return result;
+
+    }
 
 exp2f: |-
   Instruction Syntax:
@@ -103,6 +166,7 @@ exp2: |-
   Parameter Description:
     - Xn:
       - Xn is the first source operand.
+      
 
 copy_gm_to_ubuf: |-
   Instruction Syntax:

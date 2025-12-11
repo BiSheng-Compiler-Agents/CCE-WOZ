@@ -29,6 +29,7 @@ from kernel_mas_langgraph.src.tools import CorrectnessTool, CCECTool
 import shutil
 import re
 from langgraph.errors import GraphRecursionError
+from kernel_mas_langgraph.src.utils import TaskFailedError
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -87,7 +88,7 @@ class Tester(BaseAgent):
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            host_file_name = f'{kernel_name}_partition_{partition_number}_host_optimizer.cpp'
+            host_file_name = f'{kernel_name}_partition_{partition_number}_host.cpp'
             host_file = os.path.join(output_dir, host_file_name)
 
             match = re.search(r"__VEC_SCOPE__", cce_code)
@@ -138,21 +139,33 @@ class Tester(BaseAgent):
                 f.write(cce_code)
 
             user_message = f'Task:\n{task}\nCCE code to be tested:\n{cce_code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
-            for _ in range(self.num_retries):
+            for i in range(self.num_retries):
                 try:
                     self.logger.log_task(user_message, self.agent.name)
                     result = self.agent.invoke({
                         "messages": [{"role": "user", "content": user_message}]
                     },
-                    context={"agent": "tester", "partition_number": partition_number, "test_file": test_file}
+                    context={
+                        "agent": "tester",
+                        "partition_number": partition_number,
+                        "recursion_limit": self.recursion_limit,
+                        "time_limit": self.time_limit,
+                        "test_file": test_file
+                        }
                     )
                     break
                 except GraphRecursionError:
+                    if self.prompt_optimizer and i < self.num_retries - 1:
+                        self.logger.log_human_messages("Running prompt optimizer...")
+                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self.logger.log_human_messages("Running prompt optimizer successfully completed!")
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 # cleanup
                 shutil.rmtree(temp_path)
-                
+                if self.terminate_when_failed:
+                    raise TaskFailedError(f"Tester agent failed its task after {self.num_retries} retries!")
+
                 return Command(update={
                     "messages": [
                         ToolMessage(
@@ -161,7 +174,7 @@ class Tester(BaseAgent):
                             )
                         ],
                     "tested": False,
-                    "fsm_state_transition": 0, # explicit setting to 0 but manager agent has not state
+                    "fsm_state_transition": 0,
                     })
 
             # cleanup

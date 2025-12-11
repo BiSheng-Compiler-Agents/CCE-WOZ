@@ -12,7 +12,31 @@
             "/usr/include/x86_64-linux-gnu/c++/12"],
             "custom_includes": ["scalar_cce_kernels/expf.cce",
             "scalar_cce_kernels/exp2f.cce",
-            "scalar_cce_kernels/logf.cce"]
+            "scalar_cce_kernels/logf.cce",
+            "scalar_cce_kernels/sinf.cce",
+            "scalar_cce_kernels/cosf.cce",
+            "vector_cce_kernels/vsin.cce",
+            "vector_cce_kernels/vcos.cce"
+        ]
+        },
+        "partition_flags": {
+            "compiler_flags": ["-c", "--cce-aicore-only", "-O0", "-std=c++17",
+            "--cce-aicore-arch=dav-m300",
+            "-mllvm", "-cce-aicore-function-stack-size=16000",
+            "-mllvm", "-cce-aicore-fp-ceiling=2",
+            "-mllvm", "-cce-aicore-record-overflow=false",
+            "--cce-auto-sync",
+            "-mllvm", "-api-deps-filter"],
+            "includes": ["/usr/include/c++/12",
+            "/usr/include/x86_64-linux-gnu/c++/12"],
+            "custom_includes": ["scalar_cce_kernels/expf.cce",
+            "scalar_cce_kernels/exp2f.cce",
+            "scalar_cce_kernels/logf.cce",
+            "scalar_cce_kernels/sinf.cce",
+            "scalar_cce_kernels/cosf.cce",
+            "vector_cce_kernels/vsin.cce",
+            "vector_cce_kernels/vcos.cce"
+        ]
         },
         "gpp_flags": {
             "compiler_flags": ["-O2"],
@@ -36,10 +60,21 @@
                 "repetition_penalty": 1.05
             }
         },
+        "prompt_optimizer": {
+            "kind": "gradient", 
+            "config": {
+                "min_reflection_steps": 1,
+                "max_reflection_steps": 5
+            }
+        },
         "tool_call_limit": 10,
         "planning_interval": 10,
         "recursion_limit": 25,
+        "max_tokens_to_keep": 250000,
+        "time_limit": 30,
         "num_retries": 3,
+        "epsilon": 1e-4,
+        "terminate_when_failed": true,
         "kfold": 1
     },
     "name": "Manager",
@@ -61,8 +96,10 @@
                 "params": {}
             },
             {
-                "class": "trim_messages",
-                "params": {}
+                "class": "Trimming",
+                "params": {
+                    "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                }
             },
             {
                 "class": "FSM",
@@ -101,20 +138,22 @@
                     },
                     "tools": [
                         {
+                            "class": "TritonLanguageTool",
+                            "params": {}
+                        },
+                        {
                             "class": "ExampleRetrieverTool",
                             "params": { 
                                 "doc_paths": [
                                     "translator_cce_kernels.jsonl"
                                 ],
                                 "split": false,
-                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "topk": 1
                             }
                         },
                         {                            
                             "class": "InstructionRetrieverTool",
                             "params": { 
-                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "doc_path": "scalar_instructions.yaml"
                             }
                         },
@@ -122,7 +161,9 @@
                             "class": "FinalAnswerTool",
                             "params": { 
                                 "cce_flags": "{{ cce_flags }}",
-                                "gpp_flags": "{{ gpp_flags }}"
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
                             }
                         }                 
                     ],
@@ -148,8 +189,10 @@
                             "params": {}
                         },
                         {
-                            "class": "trim_messages",
-                            "params": {}
+                            "class": "Trimming",
+                            "params": {
+                                "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                            }
                         },
                         {
                             
@@ -164,6 +207,22 @@
                             }
                         },
                         {
+                            "class": "ToolCallLimitMiddleware",
+                            "params": {
+                                "tool_name": "example_retriever",
+                                "run_limit": "{{ tool_call_limit }}",
+                                "exit_behavior": "continue"
+                            }
+                        },
+                        {
+                            "class": "ToolCallLimitMiddleware",
+                            "params": {
+                                "tool_name": "instruction_retriever",
+                                "run_limit": "{{ tool_call_limit }}",
+                                "exit_behavior": "continue"
+                            }
+                        },
+                        {
                             "class": "check_agent_output",
                             "params": {}
                         }
@@ -172,7 +231,12 @@
                     "prompt": "optimize_fsm/translator",
                     "state_schema": "TranslatorFSM",
                     "recursion_limit": "{{ recursion_limit }}",
+                    "kernel_path": "{{ kernel_path | tojson }}",
+                    "experiment": "{{ experiment | tojson }}",
+                    "time_limit": 15,
                     "num_retries":  "{{ num_retries }}",
+                    "prompt_optimizer": "{{ prompt_optimizer }}",
+                    "terminate_when_failed": "{{ terminate_when_failed }}",
                     "checkpointer": null
                 }
             },
@@ -193,14 +257,12 @@
                                     "translator_cce_kernels.jsonl"
                                 ],
                                 "split": false,
-                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "topk": 1
                             }
                         },
                         {                            
                             "class": "InstructionRetrieverTool",
                             "params": { 
-                                "tool_call_limit": "{{ tool_call_limit }}",
                                 "doc_path": "scalar_instructions.yaml"
                             }
                         },
@@ -208,7 +270,9 @@
                             "class": "FinalAnswerTool",
                             "params": { 
                                 "cce_flags": "{{ cce_flags }}",
-                                "gpp_flags": "{{ gpp_flags }}"
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
                             }
                         }                 
                     ],
@@ -222,8 +286,10 @@
                             "params": {}
                         },
                         {
-                            "class": "trim_messages",
-                            "params": {}
+                            "class": "Trimming",
+                            "params": {
+                                "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                            }
                         },
                         {
                             
@@ -238,6 +304,22 @@
                             }
                         },
                         {
+                            "class": "ToolCallLimitMiddleware",
+                            "params": {
+                                "tool_name": "example_retriever",
+                                "run_limit": "{{ tool_call_limit }}",
+                                "exit_behavior": "continue"
+                            }
+                        },
+                        {
+                            "class": "ToolCallLimitMiddleware",
+                            "params": {
+                                "tool_name": "instruction_retriever",
+                                "run_limit": "{{ tool_call_limit }}",
+                                "exit_behavior": "continue"
+                            }
+                        },
+                        {
                             "class": "check_agent_output",
                             "params": {}
                         }
@@ -246,7 +328,12 @@
                     "prompt": "optimize_fsm/memory_translator",
                     "state_schema": "MemoryTranslatorFSM",
                     "recursion_limit": "{{ recursion_limit }}",
+                    "kernel_path": "{{ kernel_path | tojson }}",
+                    "experiment": "{{ experiment | tojson }}",
+                    "time_limit": 15,
                     "num_retries":  "{{ num_retries }}",
+                    "terminate_when_failed": "{{ terminate_when_failed }}",
+                    "prompt_optimizer": "{{ prompt_optimizer }}",
                     "checkpointer": null
                 }
             },
@@ -263,20 +350,27 @@
                         {
                             "class": "PartitionTool",
                             "params": { 
-                                "compiler_options": "{{ cce_flags }}",
+                                "compiler_options": "{{ partition_flags }}",
                                 "cover_mode": "max",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}",
                                 "kfold": "{{ kfold }}"
                             }
                         },
                         {
                             "class": "CombinerTool",
-                            "params": {}
+                            "params": {
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
+                            }
                         },
                         {                            
                             "class": "FinalAnswerTool",
                             "params": { 
                                 "cce_flags": "{{ cce_flags }}",
-                                "gpp_flags": "{{ gpp_flags }}"
+                                "gpp_flags": "{{ gpp_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
                             }
                         }        
                     ],
@@ -290,8 +384,10 @@
                             "params": {}
                         },
                         {
-                            "class": "trim_messages",
-                            "params": {}
+                            "class": "Trimming",
+                            "params": {
+                                "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                            }
                         },
                         {
                             "class": "FSM",
@@ -316,7 +412,9 @@
                         {
                             "class": "InputChecker",
                             "params": {
-                                "cce_flags": "{{ cce_flags }}"
+                                "cce_flags": "{{ cce_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
                             }
                         },
                         {
@@ -350,7 +448,6 @@
                                             "split": false,
                                             "language": "cpp",
                                             "retriever": "vector",
-                                            "tool_call_limit": "{{ tool_call_limit }}",
                                             "chunk_size": 1000,
                                             "chunk_overlap": 20,
                                             "topk": 1
@@ -359,13 +456,15 @@
                                     {                            
                                         "class": "InstructionRetrieverTool",
                                         "params": { 
-                                            "tool_call_limit": "{{ tool_call_limit }}",
                                             "doc_path": "vector_instructions.yaml"
                                         }
                                     },
                                     {                            
                                         "class": "FileLoadTool",
-                                        "params": {}
+                                        "params": {
+                                            "kernel_path": "{{ kernel_path | tojson }}",
+                                            "experiment": "{{ experiment | tojson }}"
+                                        }
                                     }                  
                                 ],
                                 "middlewares": [
@@ -390,8 +489,10 @@
                                         "params": {}
                                     },
                                     {
-                                        "class": "trim_messages",
-                                        "params": {}
+                                        "class": "Trimming",
+                                        "params": {
+                                            "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                                        }
                                     },
                                     {
                                         "class": "FSM",
@@ -410,13 +511,31 @@
                                         }
                                     },
                                     {
+                                        "class": "ToolCallLimitMiddleware",
+                                        "params": {
+                                            "tool_name": "example_retriever",
+                                            "run_limit": "{{ tool_call_limit }}",
+                                            "exit_behavior": "continue"
+                                        }
+                                    },
+                                    {
+                                        "class": "ToolCallLimitMiddleware",
+                                        "params": {
+                                            "tool_name": "instruction_retriever",
+                                            "run_limit": "{{ tool_call_limit }}",
+                                            "exit_behavior": "continue"
+                                        }
+                                    },
+                                    {
                                         "class": "check_invalid_tools",
                                         "params": {}
                                     },
                                     {
                                         "class": "InputChecker",
                                         "params": {
-                                            "cce_flags": "{{ cce_flags }}"
+                                            "cce_flags": "{{ cce_flags }}",
+                                            "kernel_path": "{{ kernel_path | tojson }}",
+                                            "experiment": "{{ experiment | tojson }}"
                                         }
                                     },
                                     {
@@ -440,27 +559,31 @@
                                                     "params": {
                                                         "cce_flags": "{{ cce_flags }}",
                                                         "gpp_flags": "{{ gpp_flags }}",
-                                                        "epsilon": 1e-1
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}",
+                                                        "epsilon": "{{ epsilon }}"
                                                     }
                                                 },
                                                 {                            
                                                     "class": "HostRetrieverTool",
                                                     "params": { 
                                                         "doc_paths": [
-                                                            "debugger_host_codes.jsonl"
+                                                            "tester_host_codes.jsonl"
                                                         ],
                                                         "split": false,
                                                         "language": "cpp",
                                                         "retriever": "vector",
                                                         "chunk_size": 1000,
                                                         "chunk_overlap": 20,
-                                                        "tool_call_limit": 100,
                                                         "topk": 1
                                                     }
                                                 },
                                                 {                            
                                                     "class": "FileLoadTool",
-                                                    "params": {}
+                                                    "params": {
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}"
+                                                    }
                                                 }   
                                             ],
                                             "middlewares": [
@@ -473,8 +596,10 @@
                                                     "params": {}
                                                 },
                                                 {   
-                                                    "class": "trim_messages",
-                                                    "params": {}
+                                                    "class": "Trimming",
+                                                    "params": {
+                                                        "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                                                    }
                                                 },
                                                 {
                                                     
@@ -489,9 +614,19 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "ToolCallLimitMiddleware",
+                                                    "params": {
+                                                        "tool_name": "host_retriever",
+                                                        "run_limit": "{{ tool_call_limit }}",
+                                                        "exit_behavior": "continue"
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
-                                                        "cce_flags": "{{ cce_flags }}"
+                                                        "cce_flags": "{{ cce_flags }}",
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}"
                                                     }
                                                 },
                                                 {
@@ -505,6 +640,9 @@
                                             "gpp_flags":"{{ gpp_flags }}",
                                             "cce_flags": "{{ cce_flags }}",
                                             "recursion_limit": "{{ recursion_limit }}",
+                                            "kernel_path": "{{ kernel_path | tojson }}",
+                                            "experiment": "{{ experiment | tojson }}",
+                                            "time_limit": "{{ time_limit }}",
                                             "num_retries":  "{{ num_retries }}",
                                             "checkpointer": null
                                         }
@@ -528,7 +666,6 @@
                                                         "split": false,
                                                         "language": "cpp",
                                                         "retriever": "vector",
-                                                        "tool_call_limit":"{{ tool_call_limit }}",
                                                         "chunk_size": 1000,
                                                         "chunk_overlap": 20,
                                                         "topk": 1
@@ -542,8 +679,21 @@
                                                 },
                                                 {                            
                                                     "class": "FileLoadTool",
-                                                    "params": {}
-                                                }   
+                                                    "params": {
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}"
+                                                    }
+                                                },
+                                                {                            
+                                                    "class": "FinalAnswerTool",
+                                                    "params": { 
+                                                        "cce_flags": "{{ cce_flags }}",
+                                                        "gpp_flags": "{{ gpp_flags }}",
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}",
+                                                        "partition": true
+                                                    }
+                                                }    
                                             ],
                                             "middlewares": [
                                                 {
@@ -555,8 +705,10 @@
                                                     "params": {}
                                                 },
                                                 {
-                                                    "class": "trim_messages",
-                                                    "params": {}
+                                                    "class": "Trimming",
+                                                    "params": {
+                                                        "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                                                    }
                                                 },
                                                 {
                                                     
@@ -571,9 +723,27 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "ToolCallLimitMiddleware",
+                                                    "params": {
+                                                        "tool_name": "example_retriever",
+                                                        "run_limit": "{{ tool_call_limit }}",
+                                                        "exit_behavior": "continue"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "ToolCallLimitMiddleware",
+                                                    "params": {
+                                                        "tool_name": "instruction_retriever",
+                                                        "run_limit": "{{ tool_call_limit }}",
+                                                        "exit_behavior": "continue"
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
-                                                        "cce_flags": "{{ cce_flags }}"
+                                                        "cce_flags": "{{ cce_flags }}",
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}"
                                                     }
                                                 },
                                                 {
@@ -597,28 +767,25 @@
                                                                 "params": {
                                                                     "cce_flags": "{{ cce_flags }}",
                                                                     "gpp_flags": "{{ gpp_flags }}",
-                                                                    "epsilon": 1e-1
+                                                                    "kernel_path": "{{ kernel_path | tojson }}",
+                                                                    "experiment": "{{ experiment | tojson }}",
+                                                                    "epsilon": "{{ epsilon }}"
                                                                 }
                                                             },
                                                             {                            
                                                                 "class": "HostRetrieverTool",
                                                                 "params": { 
                                                                     "doc_paths": [
-                                                                        "debugger_host_codes.jsonl"
+                                                                        "tester_host_codes.jsonl"
                                                                     ],
                                                                     "split": false,
                                                                     "language": "cpp",
                                                                     "retriever": "vector",
                                                                     "chunk_size": 1000,
                                                                     "chunk_overlap": 20,
-                                                                    "tool_call_limit": 100,
                                                                     "topk": 1
                                                                 }
-                                                            },
-                                                            {                            
-                                                                "class": "FileLoadTool",
-                                                                "params": {}
-                                                            }   
+                                                            }  
                                                         ],
                                                         "middlewares": [
                                                             {
@@ -630,8 +797,10 @@
                                                                 "params": {}
                                                             },
                                                             {   
-                                                                "class": "trim_messages",
-                                                                "params": {}
+                                                                "class": "Trimming",
+                                                                "params": {
+                                                                    "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                                                                }
                                                             },
                                                             {
                                                                 
@@ -646,9 +815,19 @@
                                                                 }
                                                             },
                                                             {
+                                                                "class": "ToolCallLimitMiddleware",
+                                                                "params": {
+                                                                    "tool_name": "host_retriever",
+                                                                    "run_limit": "{{ tool_call_limit }}",
+                                                                    "exit_behavior": "continue"
+                                                                }
+                                                            },
+                                                            {
                                                                 "class": "InputChecker",
                                                                 "params": {
-                                                                    "cce_flags": "{{ cce_flags }}"
+                                                                    "cce_flags": "{{ cce_flags }}",
+                                                                    "kernel_path": "{{ kernel_path | tojson }}",
+                                                                    "experiment": "{{ experiment | tojson }}"
                                                                 }
                                                             },
                                                             {
@@ -662,6 +841,9 @@
                                                         "gpp_flags":"{{ gpp_flags }}",
                                                         "cce_flags": "{{ cce_flags }}",
                                                         "recursion_limit":"{{ recursion_limit }}",
+                                                        "kernel_path": "{{ kernel_path | tojson }}",
+                                                        "experiment": "{{ experiment | tojson }}",
+                                                        "time_limit": "{{ time_limit }}",
                                                         "num_retries":"{{ num_retries }}",
                                                         "checkpointer": null
                                                     }
@@ -670,7 +852,10 @@
                                             "prompt": "optimize_fsm/debugger",
                                             "state_schema": "DebuggerFSM",
                                             "recursion_limit":"{{ recursion_limit }}",
-                                            "num_retries":"{{ num_retries }}",
+                                            "kernel_path": "{{ kernel_path | tojson }}",
+                                            "experiment": "{{ experiment | tojson }}",
+                                            "time_limit": "{{ time_limit }}",
+                                            "num_retries": 1,
                                             "checkpointer": null
                                         }
                                     }
@@ -678,7 +863,12 @@
                                 "prompt": "optimize_fsm/optimizer",
                                 "state_schema": "OptimizerFSM",
                                 "recursion_limit":"{{ recursion_limit }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}",
+                                "time_limit": "{{ time_limit }}",
                                 "num_retries":"{{ num_retries }}",
+                                "terminate_when_failed": "{{ terminate_when_failed }}",
+                                "prompt_optimizer": "{{ prompt_optimizer }}",
                                 "partition": true,
                                 "checkpointer": null
                             }
@@ -687,7 +877,11 @@
                     "prompt": "optimize_fsm/optimizer_manager",
                     "state_schema": "OptimizerManagerFSM",
                     "recursion_limit":"{{ recursion_limit }}",
+                    "kernel_path": "{{ kernel_path | tojson }}",
+                    "experiment": "{{ experiment | tojson }}",
                     "num_retries":"{{ num_retries }}",
+                    "terminate_when_failed": "{{ terminate_when_failed }}",
+                    "prompt_optimizer": "{{ prompt_optimizer }}",
                     "checkpointer": null
                 }
             }

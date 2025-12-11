@@ -7,6 +7,7 @@ from .rag import ExampleRetrieverTool, InstructionRetrieverTool, HostRetrieverTo
 from .partition import TSPTool, PartitionTool
 from .combiner import CombinerTool
 from .final_answer import FinalAnswerTool
+from .web_search import TritonLanguageTool
 
 __all__ = [
     'BaseTool',
@@ -21,5 +22,6 @@ __all__ = [
     'TSPTool',
     'PartitionTool',
     'CombinerTool',
-    'FinalAnswerTool'
+    'FinalAnswerTool',
+    'TritonLanguageTool'
 ]

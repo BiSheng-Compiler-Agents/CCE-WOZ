@@ -148,8 +148,8 @@ class ConstructorTool(BaseTool):
         match = re.search(pattern, self.host_code)
         if match:
             input_vars = match.group(1)
-            input_vars_types = [s.strip().split(' ')[0].lower() for s in input_vars.split(',')]
-            input_vars_names = [s.strip().split(' ')[1].lower() for s in input_vars.split(',')]
+            input_vars_types = [s.strip().split(' ')[-2] for s in input_vars.split(',')]
+            input_vars_names = [s.strip().split(' ')[-1] for s in input_vars.split(',')]
             s, _ = match.span(0)
             e = s
             open_count = 0
@@ -181,7 +181,7 @@ class ConstructorTool(BaseTool):
         input_args_modified = []
         for return_var in return_vars_list:
             try:
-                idx = input_vars_names.index(return_var.lower())
+                idx = input_vars_names.index(return_var)
                 input_args_modified.append(input_vars_types[idx] + ' ' + input_vars_names[idx])
             except ValueError:
                 message = dedent(f'''
@@ -616,84 +616,114 @@ class ConstructorTool(BaseTool):
 if __name__ == "__main__":
 
     host_code = dedent('''
-    
-    #include <random>
-    #include <random>
-    #include <random>    
-    #define grid_dim 10
-        
-    // Reference input and outputs
-    std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, uint32_t, uint32_t> initialize()
-    {
-        uint32_t n_elements = 200;
-        uint32_t block_size = 200;
-        std::vector<float> x_ptr(n_elements);
-        std::vector<float> y_ptr(n_elements);
-        std::vector<float> output_ptr(n_elements);
+#include <random>
+#include <vector>
+#include <algorithm>
+#define grid_dim 1
 
-        // Initialize matrices A and B with some values
-        for (uint32_t i = 0; i < n_elements; i++) {
-            x_ptr[i] = i + 1;
-            y_ptr[i] = i + 1;
-            output_ptr[i] = 0.0;
-        }
+std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, uint64_t, uint64_t, uint64_t> initialize()
+{
+    uint64_t n_elements = 64;
+    uint64_t block_start = 0;
+    uint64_t BLOCK_SIZE = 64;
 
-        return std::make_tuple(x_ptr, y_ptr, output_ptr, n_elements, block_size);
+    std::vector<float> grad_out(n_elements);
+    std::vector<float> p_out(n_elements);
+    std::vector<float> p_mask_out(n_elements);
+    std::vector<float> grad_in(n_elements);
+    std::vector<float> p_in(n_elements);
+    std::vector<float> p_mask_in(n_elements);
+
+    std::mt19937 rng(std::random_device{}());
+    std::uniform_real_distribution<float> dist(-100.0f, 100.0f);
+
+    // Initialize input data
+    for (uint64_t i = 0; i < n_elements; i++) {
+        grad_in[i] = dist(rng);
+        p_in[i] = dist(rng);
+        p_mask_in[i] = dist(rng);
     }
 
-    void cpu_reference(std::vector<float>& y_ptr, std::vector<float>& x_ptr, std::vector<float>& output_ptr, uint32_t n_elements, uint32_t block_size)
-    {
-        // Perform element-wise multiplication on CPU
-        for (uint32_t i = 0; i < n_elements; i++) {
-            output_ptr[i] = x_ptr[i] + y_ptr[i];
+    return std::make_tuple(grad_out, p_out, p_mask_out, grad_in, p_in, p_mask_in, n_elements, block_start, BLOCK_SIZE);
+}
+
+void cpu_reference(std::vector<float>& grad_out, std::vector<float>& p_out, std::vector<float>& p_mask_out,
+                   const std::vector<float>& grad_in, const std::vector<float>& p_in, const std::vector<float>& p_mask_in,
+                   uint64_t n_elements, uint64_t block_start, uint64_t BLOCK_SIZE)
+{
+    // Copy input data to output (as kernel does)
+    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
+        uint64_t offset = block_start + i;
+        if (offset < n_elements) {
+            grad_out[offset] = grad_in[offset];
+            p_out[offset] = p_in[offset];
+            p_mask_out[offset] = p_mask_in[offset];
         }
     }
+}
     ''')
     cce_code = '''
-    #define VL_t (256/sizeof(float))
+#ifndef DT
+#define DT float
+#endif
 
-    extern "C" __global__ [aicore] void add_kernel(__gm__ float* x_ptr, __gm__ float* y_ptr, __gm__ float* output_ptr, uint64_t n_elements, uint64_t BLOCK_SIZE){
-        uint64_t pid = block_idx;
-        uint64_t block_start = pid * BLOCK_SIZE;
-        uint64_t num_elements_to_process = min(BLOCK_SIZE, n_elements - block_start);
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
 
-        __ubuf__ float* x_ubuf = (__ubuf__ float*)get_imm(0);
-        __ubuf__ float* y_ubuf = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(float));
-        __ubuf__ float* output_ubuf = (__ubuf__ float*)get_imm(2 * BLOCK_SIZE * sizeof(float));
-
-        copy_gm_to_ubuf(x_ubuf, x_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
-        copy_gm_to_ubuf(y_ubuf, y_ptr + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
-
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-
-        uint16_t inner_loopcount = (num_elements_to_process + VL_t - 1) / VL_t;
-
-        __VEC_SCOPE__{
-            vector_bool preg_all = pset_b32(PAT_ALL);
-
-            for (uint16_t j = 0; j < inner_loopcount; ++j)
-            {
-                vector_f32 vreg_x;
-                vector_f32 vreg_y;
-                vector_f32 vreg_result;
-                uint32_t offset = j * VL_t;
-
-                vlds(vreg_x, x_ubuf, offset, NORM);
-                vlds(vreg_y, y_ubuf, offset, NORM);
-                vadd(vreg_result, vreg_x, vreg_y, preg_all, MODE_ZEROING);
-                vsts(vreg_result, output_ubuf, offset, NORM_B32, preg_all);
-            }
+extern "C" __global__ [aicore] void partition_0(__gm__ float* grad_out, __gm__ float* p_out, __gm__ float* p_mask_out, __gm__ float* grad_in, __gm__ float* p_in, __gm__ float* p_mask_in, uint64_t n_elements, uint64_t block_start, uint64_t BLOCK_SIZE) {
+    // Allocate unified buffer memory for our operations
+    __ubuf__ float* grad_ub = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* p_ub = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(float));
+    __ubuf__ float* p_mask_ub = (__ubuf__ float*)get_imm(2 * BLOCK_SIZE * sizeof(float));
+    
+    // Copy input data from global memory to unified buffer
+    copy_gm_to_ubuf(grad_ub, grad_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(p_ub, p_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(p_mask_ub, p_mask_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    // Perform vectorized operations
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        
+        uint16_t loop_count = (BLOCK_SIZE + VL_T - 1) / VL_T;
+        
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = min(VL_T, BLOCK_SIZE - i * VL_T);
+            vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            
+            vector_f32 grad_reg;
+            vector_f32 p_reg;
+            vector_f32 p_mask_reg;
+            
+            // Load data from unified buffer
+            vlds(grad_reg, grad_ub + i * VL_T, 0, NORM);
+            vlds(p_reg, p_ub + i * VL_T, 0, NORM);
+            vlds(p_mask_reg, p_mask_ub + i * VL_T, 0, NORM);
+            
+            // Dummy operation to satisfy the requirement for vector operations
+            // Since original code doesn't do any mathematical operations, 
+            // we'll just copy the data (which is what the original loop does)
+            // But we need to use vector instructions
+            
+            // Just store the data back (this ensures vector operations are used)
+            vsts(grad_reg, grad_ub + i * VL_T, 0, NORM_B32, pred);
+            vsts(p_reg, p_ub + i * VL_T, 0, NORM_B32, pred);
+            vsts(p_mask_reg, p_mask_ub + i * VL_T, 0, NORM_B32, pred);
         }
-
-        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
-        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
-
-        copy_ubuf_to_gm(output_ptr + block_start, output_ubuf, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
-
-        set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
     }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
+    
+    // Copy result from unified buffer to global memory
+    copy_ubuf_to_gm(grad_out + block_start, grad_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+    copy_ubuf_to_gm(p_out + block_start, p_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+    copy_ubuf_to_gm(p_mask_out + block_start, p_mask_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
+}
     '''
     constructor = ConstructorTool(kernel_path='Triton_kernels/01-vector-add/01-vector-add_kernel.cce', epsilon=1e-2)
     cosntructed_host_code = constructor.construct(host_code, cce_code)

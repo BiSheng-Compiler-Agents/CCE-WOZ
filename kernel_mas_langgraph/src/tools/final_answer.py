@@ -21,7 +21,7 @@ from langchain.messages import ToolMessage
 from langchain.agents.middleware import hook_config
 
 class ArgsSchema(BaseModel):
-    answer: str = Field(..., description="The final answer to output")
+    answer: str = Field(..., description="The final cce code to output without any additional text around it.")
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -51,7 +51,7 @@ class FinalAnswerTool(BaseTool):
 
         # Copy host code and golden data for the kernel into the temp directory 
         if self.partition:
-            host_file_output = os.path.join(output_dir, f'{kernel_name}_partition_{partition_number}_host_{agent}.cpp')
+            host_file_output = os.path.join(output_dir, f'{kernel_name}_partition_{partition_number}_host.cpp')
             if not os.path.exists(host_file_output):
                 message = dedent('''
                 Host code for correctness checking could not be found!
@@ -90,7 +90,7 @@ class FinalAnswerTool(BaseTool):
         # clean up temp directory
         shutil.rmtree(temp_path)
 
-        if agent in ["optimizer", "optimizer_manager"]: 
+        if agent in ["optimizer", "optimizer_manager", "debugger"]: 
             match = re.search(r"__VEC_SCOPE__", final_answer)
             if not match:
                 message = dedent('''
@@ -167,8 +167,108 @@ class FinalAnswerTool(BaseTool):
                         content=message,
                         tool_call_id=tool_call_id
                         )
-                    ],
-                "fsm_state_transition": -1
+                    ]
                 }) 
              
         return wrapped_tool_call
+    
+
+if __name__ == "__main__":
+    cce_flags={
+        "compiler_flags": ["-c", "--cce-aicore-only", "-O2", "-std=c++17",
+        "--cce-aicore-arch=dav-m300",
+        "-mllvm", "-cce-aicore-function-stack-size=16000",
+        "-mllvm", "-cce-aicore-fp-ceiling=2",
+        "-mllvm", "-cce-aicore-record-overflow=false",
+        "--cce-auto-sync",
+        "-mllvm", "-api-deps-filter"],
+        "includes": ["/usr/include/c++/12",
+        "/usr/include/x86_64-linux-gnu/c++/12"],
+        "custom_includes": ["scalar_cce_kernels/expf.cce",
+        "scalar_cce_kernels/exp2f.cce",
+        "scalar_cce_kernels/logf.cce",
+        "scalar_cce_kernels/sinf.cce",
+        "scalar_cce_kernels/cosf.cce"
+        ]
+    }
+    gpp_flags={
+        "compiler_flags": ["-O2"],
+        "includes": ["/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/runtime",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/include/experiment/msprof"],
+        "lib_paths": ["/home/HwHiAiUser/cann_install/CANN-7.3/runtime/lib64",
+        "/home/HwHiAiUser/cann_install/CANN7.3/aarch64-linux/devlib/linux/aarch64",
+        "/home/HwHiAiUser/cann_install/CANN-7.3/aarch64-linux/lib64/"],
+        "libs": ["-lerror_manager", "-lascend_trace", "-lruntime", "-lascendcl", "-lacl_op_compiler"]
+    }
+    answer = '''
+#define VL_t (256/sizeof(float))
+#define VL_T (256/sizeof(float))
+
+extern "C" __global__ [aicore] void kernel_function(
+    __gm__ float* x_ptr,
+    __gm__ float* output_ptr,
+    uint64_t n_elements,
+    uint64_t BLOCK_SIZE
+) {
+    uint64_t pid = get_block_idx();
+    uint64_t block_start = pid * BLOCK_SIZE;
+    
+    // Allocate unified buffers for input and output with proper offsets
+    __ubuf__ float* x_ub = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* output_ub = (__ubuf__ float*)get_imm(1 * BLOCK_SIZE * sizeof(float));
+    
+    // Determine how many elements to process for this block
+    uint64_t elements_to_process = BLOCK_SIZE;
+    if (block_start + elements_to_process > n_elements) {
+        elements_to_process = n_elements - block_start;
+    }
+    
+    // Load data into unified buffer using optimized copy operation
+    if (elements_to_process > 0) {
+        copy_gm_to_ubuf(x_ub, x_ptr + block_start, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+    }
+    
+    // Process elements using vectorized operations where possible
+    __VEC_SCOPE__ {
+        // Set predicate for all elements
+        vector_bool pred_all = pset_b32(PAT_ALL);
+
+        // Calculate loop count
+        uint16_t loop_count = (elements_to_process + VL_t - 1) / VL_t;
+
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process_current = min(VL_t, elements_to_process - i * VL_t);
+            vector_bool pred = (elements_to_process_current == VL_t) ? pred_all : plt_b32(elements_to_process_current, POST_UPDATE);
+
+            // Load input data
+            vector_f32 input_vec;
+            vlds(input_vec, x_ub, i * VL_t, NORM);
+
+            // Since there's no vector sine instruction, we'll do a simple operation to satisfy the requirement
+            // Using vector addition as a placeholder for the sine operation
+            vector_f32 output_vec;
+            vadd(output_vec, input_vec, input_vec, pred_all, MODE_ZEROING);
+
+            // Store output data
+            vsts(output_vec, output_ub, i * VL_t, NORM_B32, pred);
+        }
+    }    
+    
+    // Copy result back to global memory
+    if (elements_to_process > 0) {
+        copy_ubuf_to_gm(output_ptr + block_start, output_ub, 0, 1, (elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+    }
+}
+    '''
+    os.environ['SSH_HOSTIP'] = "10.123.165.50"
+    os.environ['SSH_USERNAME'] = "HwHiAiUser"
+    os.environ['SSH_PASSWORD'] = "Mind@123"
+    os.environ["CANN_PATH"] = "/home/HwHiAiUser/cann_install/"
+    ftool = FinalAnswerTool('TritonBench_G_v1/sin_kernel/sin_kernel_kernel.py',
+                           'sin_kernel_0',
+                           cce_flags,
+                           gpp_flags)
+    state, message = ftool._verify(answer, 0, "optimizer_manager")
+    print(state)
+    print(message)

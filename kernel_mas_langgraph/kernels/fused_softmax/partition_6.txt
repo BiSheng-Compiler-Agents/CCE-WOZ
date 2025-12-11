@@ -1,0 +1,3 @@
+        for (uint64_t i = 0; i < 64 && i < n_cols; i++) {
+            output_ptr[row_start_ptr + i] = softmax_output[i];
+        }

@@ -1,3 +1,5 @@
+import sys
+sys.path.insert(0, '.')
 from typing import Callable
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
@@ -79,3 +81,16 @@ class Planning(AgentMiddleware):
                 return handler(request.override(system_message=system_message, messages=messages, tools=None))
         
         return handler(request)
+
+
+
+if __name__ == "__main__":
+
+    from kernel_mas_langgraph.src.tools import CombinerTool, CCECTool
+    planner = Planning(planning_interval=10, prompt_file="optimize_fsm/optimizer_manager")
+    combiner = CombinerTool(experiment="test", kernel_path="test")
+    # compiler = CCECTool({})
+    update_plan_post_messages = planner._populate_template(planner.prompt_templates["planning"]["update_plan_post_messages"],
+                                                                    {"task": "Hello", "tools": [combiner.tool_call]})
+    
+    print(update_plan_post_messages)

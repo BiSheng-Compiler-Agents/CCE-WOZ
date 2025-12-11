@@ -1,0 +1,7 @@
+        for (uint64_t i = 0; i < 64 && (i + row_start_ptr) < (row_idx + 1) * n_cols; i++) {
+            if (i < n_cols) {
+                row_data[i] = input_ptr[row_start_ptr + i];
+            } else {
+                row_data[i] = -3.402823e38f; // -FLT_MAX
+            }
+        }

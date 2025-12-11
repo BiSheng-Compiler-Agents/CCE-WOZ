@@ -1,0 +1,42 @@
+#ifndef VL_T
+#define VL_T (256/sizeof(float))
+#endif
+
+extern "C" __global__ [aicore] void partition_1(__gm__ float* output_ptr, __gm__ float* input_ptr, uint64_t n_cols) {
+    __ubuf__ float* data_in = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(256 * sizeof(float));
+    
+    copy_gm_to_ubuf(data_in, input_ptr, 0, 1, (n_cols * sizeof(float) + 31) / 32, 0, 0);
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        
+        // Initialize max value to negative infinity
+        vector_f32 max_vec;
+        vbr(max_vec, -3.4028238f);
+        
+        uint16_t loop_count = (n_cols + VL_T - 1) / VL_T;
+        
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = min((uint64_t)VL_T, (uint64_t)(n_cols - i * VL_T));
+            vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+            
+            vector_f32 temp_vec;
+            vlds(temp_vec, data_in, i * VL_T, NORM);
+            vmax(max_vec, max_vec, temp_vec, pred, MODE_ZEROING);
+        }
+        
+        // Reduce to single max value
+        vcmax(max_vec, max_vec, pred_all, MODE_ZEROING);
+        
+        // Store the result
+        vsts(max_vec, data_out, 0, NORM_B32, pred_all);
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    copy_ubuf_to_gm(output_ptr, data_out, 0, 1, (sizeof(float) + 31) / 32, 0, 0);
+}

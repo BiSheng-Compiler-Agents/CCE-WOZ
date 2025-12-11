@@ -1,0 +1,7 @@
+        for (uint64_t i = 0; i < 64 && i < n_cols; i++) {
+            if (i == 0) {
+                max_val = row_data[i];
+            } else {
+                max_val = (max_val > row_data[i]) ? max_val : row_data[i];
+            }
+        }

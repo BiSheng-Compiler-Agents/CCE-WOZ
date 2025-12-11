@@ -1,8 +1,11 @@
 {
     "config": "optimize_vllm_fsm",
     "kernels": [
-        "Triton_kernels/02-fused-softmax/02-fused-softmax.py"
+        "TritonBench_G_v1/masked_add_cuda/masked_add_cuda_kernel.py"
     ],
-    "repeat": 1,
-    "experiment": "test_fs"
+    "repeat": 3,
+    "metric": "pass",
+    "experiment": "masked_add_cuda",
+    "prohibited_kernels": [],
+    "ccec_path": "/home/s00929845/llvm-project/build/bin"
 }
