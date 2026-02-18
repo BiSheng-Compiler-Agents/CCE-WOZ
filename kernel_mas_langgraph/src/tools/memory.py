@@ -4,14 +4,10 @@ sys.path.insert(0, '.')
 from typing import *
 from pathlib import Path
 import os
-from kernel_mas_langgraph import DATASET_PATH, OUTPUT_PATH
-import textwrap
+from kernel_mas_langgraph import DATABASE_PATH
 from langchain.tools import tool, ToolRuntime
-from kernel_mas_langgraph.src.tools import BaseTool, CCECTool, CorrectnessTool
+from kernel_mas_langgraph.src.tools import BaseTool
 from kernel_mas_langgraph.src.utils import get_logger, find_host_code
-import tempfile
-import shutil
-from textwrap import dedent
 import re
 from langgraph.types import Command
 from pydantic import BaseModel, Field
@@ -21,110 +17,162 @@ from typing import Annotated
 from langchain.messages import ToolMessage
 from langchain.agents.middleware import hook_config
 from langmem import create_manage_memory_tool, create_search_memory_tool, create_memory_manager, create_memory_store_manager
-from kernel_mas_langgraph.src.models import ChatOpenAI
 from langmem.knowledge.extraction import _MEMORY_INSTRUCTIONS, MemoryPhase, MemoryStoreManagerInput, SearchItem
-from langgraph.func import entrypoint
 from langchain.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.store.base import BaseStore
-
-class AgentMemory(BaseModel):
-    """Store the agent's intemediate information"""
-    category: str
-    preference: str
-    context: str
-
+from enum import Enum
+import yaml
+from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain.messages import AIMessage, ToolCall
 
 class ArgsSchema(BaseModel):
-    answer: str = Field(..., description="The final cce code to output without any additional text around it.")
+    query: str = Field(..., description="The query to perform. This should be semantically close to your target information. Use the affirmative form rather than a question.")
+
+class Episode(BaseModel):  
+    """Write the episode from the perspective of the agent within it. Use the benefit of hindsight to record the memory, saving the agent's key internal thought process so it can learn over time."""
+
+    observation: str = Field(..., description="The context and setup - what happened")
+    thoughts: str = Field(
+        ...,
+        description="Internal reasoning process and observations of the agent in the episode that let it arrive"
+        ' at the correct action and result. "I ..."',
+    )
+    action: str = Field(
+        ...,
+        description="What was done, how, and in what format. (Include whatever is salient to the success of the action). I ..",
+    )
+    result: str = Field(
+        ...,
+        description="Outcome and retrospective. What did you do well? What could you do better next time? I ...",
+    )
+
+class MemoryArchives(Enum):
+    EPISODES = "episodes"
+    INSTRUCTIONS = "instructions"
+    EXAMPLES = "examples"
 
 logger = get_logger(__name__, enable_console=True)
 
 class MemoryManager(BaseTool):
     def __init__(self,
-                openai_api_base: str,
-                model: str,
-                kernel: str,
-                agent: str,
-                store: BaseStore,   
-                openai_api_key: str = "EMPTY", 
-                temperature: float = 0.7,
-                max_tokens: int = 10000,
-                top_p: float = 0.8,
-                query_limit: int = 5,
+                dsl: str, 
+                agent: str,     
+                model: str | BaseChatModel = None,
+                query_limit: int = 5,          
+                store: BaseStore | None = None,
                 ):
-        
-        self.kernel = kernel 
-        self.agent = agent
-        model = ChatOpenAI(openai_api_base=openai_api_base,
-                           openai_api_key=openai_api_key,
-                           model=model,
-                           temperature=temperature,
-                           max_tokens=max_tokens,
-                           top_p=top_p
-                           )
+                
+        self._store = store
+        self.config: RunnableConfig = {"configurable": {"agent": agent, "dsl": dsl}}
+        self.namespace = ("episodes", "{agent}", "{dsl}")
+        self.model = model
+        # Model is not used for retrieval 
+        if not model:
+            self.model = GenericFakeChatModel(messages=iter([
+                AIMessage(content="", tool_calls=[ToolCall(name="foo", args={"bar": "baz"}, id="call_1")]),
+                "bar"]))
+        self.query_limit = query_limit
+            
+        # assert not (not self.store.index_config and search_method == 'semantic'), "Cannot perform semantic search with no indexer!"
 
+    def _get(self, query: str, limit: int = 1, filter: Optional[dict[str, Any]] = None) -> str:
+        items = self.memory_manager.search(query=query, limit=limit, config=self.config, filter=filter)
+        if items:
+            retrieved = [
+                f"\n\n===== EPISODE {str(i)} =====\n" + list(item.dict()["value"].values())[0]
+                for i, item in enumerate(items)
+            ]
+    
+            return "\nRetrieved documents:\n" + "".join(retrieved)
+    
+        return "\nRetrieved documents:\n" + f"Could not find any information for query: {query}."
 
-        # searches, updates, deletes, add new entries ot the dataabse based on extracted strucutred memories from conversations
-        self.memory_manager = create_memory_store_manager(model,
-                                                          schemas=[AgentMemory],
-                                                          instructions=_MEMORY_INSTRUCTIONS,
-                                                          default=None,
-                                                          default_factory=None,
-                                                          enable_inserts=True,
-                                                          enable_deletes=False,
-                                                          query_model=None, # If none uses primary model
-                                                          query_limit=query_limit,
-                                                          namespace=("memories", "{kernel}", "{agent}"),
-                                                          store=store,
-                                                          phases=[])
-        
-    def update_memory(self, messages: List[AnyMessage], max_steps: int = 1) -> list[dict]:
+    def _put(self, messages: List[AnyMessage], max_steps: int = 1) -> None:
+
         manager_input = MemoryStoreManagerInput(messages=messages, max_steps=max_steps)
-        config: RunnableConfig = {"configurable": {"kernel": self.kernel, "agent": self.agent}}
-        new_puts = self.memory_manager.invoke(manager_input, config)
+        new_puts = self.memory_manager.invoke(manager_input, self.config)
 
-        return new_puts
-    
-    def search_memory(self, query: str, limit: int = 10) -> list[SearchItem]:
-        config: RunnableConfig = {"configurable": {"kernel": self.kernel, "agent": self.agent}}
-        results = self.memory_manager.search(query=query, limit=limit, config=config)
-    
-        return results
-        
-    async def asearch_memory(self, query: str, limit: int = 10) -> list[SearchItem]:
-        config: RunnableConfig = {"configurable": {"kernel": self.kernel, "agent": self.agent}}
-        results = await self.memory_manager.asearch(query=query, limit=limit, config=config)
-    
-        return results
+    def _delete(self, key: str) -> None:
+        self.memory_manager.delete(config=self.config, key=key)
 
+    def update(self,
+               op: str,
+               *,
+               key: str = None,
+               messages: List[AnyMessage] = None, 
+               max_steps: int = 1,
+               query: str = None,
+               limit: int = 1,
+               filter: Optional[dict[str, Any]] = None
+               ) -> None | str:
+        if callable(self._store):
+            with self._store() as store:
+                self.memory_manager = create_memory_store_manager(
+                    self.model,
+                    schemas=[Episode],
+                    instructions=_MEMORY_INSTRUCTIONS,
+                    default=None,
+                    default_factory=None,
+                    enable_inserts=True,
+                    enable_deletes=False,
+                    query_model=None, # If none uses primary model
+                    query_limit=self.query_limit,
+                    namespace=self.namespace,
+                    store=store,
+                    phases=[]
+                    )
+                if op == "put":
+                    self._put(messages=messages, max_steps=max_steps)
+                elif op == "get":
+                    retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                    return retrieved
+                
+                elif op == "delete":
+                    self._delete(key=key)
+                else:
+                    raise ValueError(f"Unknown memory operation: {op}")
+        else:
+            self.memory_manager = create_memory_store_manager(
+                    self.model,
+                    schemas=[Episode],
+                    instructions=_MEMORY_INSTRUCTIONS,
+                    default=None,
+                    default_factory=None,
+                    enable_inserts=True,
+                    enable_deletes=False,
+                    query_model=None, # If none uses primary model
+                    query_limit=self.query_limit,
+                    namespace=self.namespace,
+                    store=self._store,
+                    phases=[]
+                    )
+            if op == "put":
+                self._put(messages=messages, max_steps=max_steps)
+            elif op == "get":
+                retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                return retrieved
+                
+            elif op == "delete":
+                self._delete(key=key)
+            else:
+                raise ValueError(f"Unknown memory operation: {op}")
+
+  
     @property
     def tool_call(self):
-        raise NotImplementedError
+        @tool(name_or_callable='episode_retriever', args_schema=ArgsSchema)
+        def wrapped_tool_call(query: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str | Command:
+            """
+            Uses semantic search to retrieve information that could be most relevant to answer your query.
+            
+            """
+            if not self._store:
+                self._store = runtime.store
+            return self.update('get', query=query)
+        
+        return wrapped_tool_call
     
-if __name__ == "__main__":
-    import asyncio
-    from langgraph.checkpoint.postgres import PostgresSaver
-    from langgraph.store.postgres import PostgresStore  
-    DB_URI = "postgresql://s00929845:temp4now%21@ptlaby10:5432/s00929845"
-
-    store_cm = PostgresStore.from_conn_string(DB_URI)
-    store = store_cm.__enter__()
-    store.setup()
-    mm = MemoryManager(openai_api_base="http://ptlaby32.rnd.huawei.com:3261/v1",
-                  model="/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
-                  kernel="test", agent="test", store=store)
-    results = mm.search_memory(query="An example for vector add")
-    # results = asyncio.run(mm.asearch_memory(query="An example for vector add"))
-    # loop = asyncio.new_event_loop()
-    # asyncio.set_event_loop(loop)
-    # task = loop.create_task(mm.asearch_memory(query="An example for vector add"))
-    # loop.run_until_complete(asyncio.sleep(0)) 
-    # while not task.done():
-    #     print("Async task still running")
-    #     await asyncio.sleep(0.1)
-    # print("Async task finished:", task.result())
-
-    print("Ready:", results)
-    store_cm.__exit__(None, None, None)
-

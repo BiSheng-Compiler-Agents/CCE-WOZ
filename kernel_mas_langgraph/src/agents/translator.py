@@ -88,9 +88,7 @@ class Translator(BaseAgent):
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
                 config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
-            # Reset states 
-            self._reset_state(thread_id)
-
+  
             total_partitions = 0
             if self.partition:
                 kernel_path = os.path.dirname(self.kernel_path)
@@ -132,8 +130,14 @@ class Translator(BaseAgent):
                 "partition_number": partition_number
                 }
             for i in range(self.num_retries):
+                 # Reset states 
+                self._reset_state(thread_id)
                 try:
                     result = self.stream_agent(config, user_message, context)
+                    
+                    # Extract episodes
+                    self._extract_episodes(config)
+
                     break
                 except GraphRecursionError:
                     # Checkpointer must be set, otherwise there will be no state!
@@ -142,8 +146,8 @@ class Translator(BaseAgent):
                         self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
 
-                    # Reset states 
-                    self._reset_state(thread_id)
+                    # Extract episodes
+                    self._extract_episodes(config)
 
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:

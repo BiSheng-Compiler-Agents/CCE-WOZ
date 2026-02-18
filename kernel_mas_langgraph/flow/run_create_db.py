@@ -1,134 +1,317 @@
 import sys
 sys.path.insert(0, '.')
-from kernel_mas_langgraph import KERNEL_PATH, DATABASE_PATH
+from kernel_mas_langgraph import DATABASE_PATH, DB_URI
+from kernel_mas_langgraph.src.tools import StoreInstructionRetrieverTool, StoreExampleRetrieverTool, StoreHostRetrieverTool 
 import os
 import glob
 from argparse import ArgumentParser
 import json
 import yaml
+from langgraph.store.postgres import PostgresStore
+from langgraph.store.postgres.base import ANNIndexConfig, PostgresIndexConfig
+from langchain.embeddings import init_embeddings
+from kernel_mas_langgraph.src.register import AgentFactory
 
-def update_translator_db(prohibited_kernels: list[str]):
-    kernels_folder = os.path.join(KERNEL_PATH, 'triton2cce') 
-    database_folder = os.path.join(DATABASE_PATH, 'triton2cce') 
-    os.makedirs(database_folder, exist_ok=True)
-    os.makedirs(kernels_folder, exist_ok=True)
-    translator_db = []
-    for path in os.listdir(kernels_folder):
-        if path in prohibited_kernels:
-            continue
-        cce_file = glob.glob(os.path.join(kernels_folder, path, '*_translator.cce'), recursive=True)
-        triton_file = glob.glob(os.path.join(kernels_folder, path, '*.py'), recursive=True)
-        translator_partition_files = sorted(glob.glob(os.path.join(kernels_folder, path, f'*_partition_*_translator.cce'), recursive=True))
-        original_partition_files = sorted(glob.glob(os.path.join(kernels_folder, path, 'partition_translator_manager_*.txt'), recursive=True))
-        if translator_partition_files:
-            for translator_partition_file, original_partition_file in zip(translator_partition_files, original_partition_files):
-                with open(translator_partition_file, 'r') as f:
-                    translated_partition = f.read()
-                with open(original_partition_file, 'r') as f:
-                    original_partition = f.read()
-                new_item = {"text": f"CCE kernel translation example using partitions. Original partition:\n{original_partition}\nTranslated partition:\n{translated_partition}"}
-                translator_db.append(new_item)
-        elif cce_file:
-            with open(cce_file[0], 'r') as f:
-                cce_kernel = f.read()
-            new_item = {"text": f"Translated CCE kernel example:\n{cce_kernel}"}
-            if triton_file:
-                with open(triton_file[0], 'r') as f:
-                    triton_kernel = f.read()
-                new_item = {"text": f"Triton to CCE translation example. Triton kernel:\n{triton_kernel}\nCCE kernel:\n{cce_kernel}\n"}
-            translator_db.append(new_item)
+class StoreDataBase:
+    def __init__(self, store_config: dict, dsl: str, prohibited_kernels: list[str]):
+        if dsl == 'cce':
+            self.kernels_folder = os.path.join(DATABASE_PATH, 'triton2cce', 'kernels') 
+            self.docs_folder = os.path.join(DATABASE_PATH, 'triton2cce', 'docs') 
+            self.kernel_file_extension = 'cce'
+            self.host_file_extension = 'cpp'
+            self.keyword = 'ascend'
+        elif dsl == 'triton':
+            self.kernels_folder = os.path.join(DATABASE_PATH, 'triton2triton', 'kernels')
+            self.docs_folder = os.path.join(DATABASE_PATH, 'triton2triton', 'docs') 
+            self.kernel_file_extension = 'py'
+            self.host_file_extension = 'py'
+            self.keyword = 'cuda'
+        else:
+            raise ValueError(f"Unknown dsl: {dsl}")
+        os.makedirs(self.kernels_folder, exist_ok=True)
+        os.makedirs(self.docs_folder, exist_ok=True)
 
-    translator_db_path = os.path.join(database_folder, "translator_cce_kernels.jsonl")
-    with open(translator_db_path, 'w') as f:
-        for item in translator_db:
-            f.write(json.dumps(item) + "\n")
+        self.store_factory = AgentFactory.register_store(store_config)
+        self.dsl = dsl
+        self.prohibited_kernels = prohibited_kernels
 
-def update_optimizer_db(prohibited_kernels: list[str], dsl: str):
-    if dsl == 'cce':
-        kernels_folder = os.path.join(KERNEL_PATH, 'triton2cce') 
-        database_folder = os.path.join(DATABASE_PATH, 'triton2cce') 
-        kernel_file_extension = 'cce'
-    elif dsl == 'triton':
-        kernels_folder = os.path.join(KERNEL_PATH, 'triton2triton')
-        database_folder = os.path.join(DATABASE_PATH, 'triton2triton') 
-        kernel_file_extension = 'py'
-    else:
-        raise ValueError(f"Unknown dsl: {dsl}")
-    os.makedirs(database_folder, exist_ok=True)
-    os.makedirs(kernels_folder, exist_ok=True)
-    optimizer_db = []
-    for path in os.listdir(kernels_folder):
-        if path in prohibited_kernels:
-            continue
-        cce_file = glob.glob(os.path.join(kernels_folder, path, '*_optimizer.cce'), recursive=True)
-        optimized_partition_files = sorted(glob.glob(os.path.join(kernels_folder, path, f'*_partition_*_optimizer.{kernel_file_extension}'), recursive=True))
-        original_partition_files = sorted(glob.glob(os.path.join(kernels_folder, path, 'partition_optimizer_manager_*.txt'), recursive=True))
-        if optimized_partition_files:
-            for optimized_partition_file, original_partition_file in zip(optimized_partition_files, original_partition_files):
-                with open(optimized_partition_file, 'r') as f:
-                    optimized_partition = f.read()
-                with open(original_partition_file, 'r') as f:
-                    original_partition = f.read()
-                new_item = {"text": f"CCE kernel optimization example using partitions. Original partition:\n{original_partition}\nOptimized partition:\n{optimized_partition}"}
-                optimizer_db.append(new_item)
-        elif cce_file:
-            with open(cce_file[0], 'r') as f:
-                cce_kernel = f.read()
-                new_item = {"text": f"Optimized CCE kernel example:\n{cce_kernel}"}
-            optimizer_db.append(new_item)
+    def _update_translator_db(self):
+        memory_manager = StoreExampleRetrieverTool(
+            dsl=self.dsl,
+            agent="translator", 
+            store=self.store_factory
+            )
+        # Update examples
+        for kernel_name in os.listdir(self.kernels_folder):
+            translated_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_translator.{self.kernel_file_extension}'), recursive=True)
+            original_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, '*.py'), recursive=True)
+            translator_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator.{self.kernel_file_extension}'), recursive=True))
+            original_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, 'partition_translator_manager_*.txt'), recursive=True))
+            if translator_partition_files and original_partition_files:
+                for i, (translator_partition_file, original_partition_file) in enumerate(zip(translator_partition_files, original_partition_files)):
+                    with open(translator_partition_file, 'r') as f:
+                        translated_partition = f.read()
+                    with open(original_partition_file, 'r') as f:
+                        original_partition = f.read()
+                    new_item = f"Kernel translation example using partitions from Triton to {self.dsl}. Original partition:\n{original_partition}\nTranslated partition:\n{translated_partition}"
+                    if kernel_name in self.prohibited_kernels:
+                        memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}')
+                    else:
+                        memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}', value=new_item)
+            elif translated_file:
+                with open(translated_file[0], 'r') as f:
+                    translated_kernel = f.read()
+                new_item = f"Kernel translation example Triton to {self.dsl}:\n{translated_kernel}"
+                if original_file:
+                    with open(original_file[0], 'r') as f:
+                        original_kernel = f.read()
+                    new_item = f"Kernel translation example Triton to {self.dsl}. Original kernel:\n{original_kernel}\nTranslated kernel:\n{translated_kernel}\n"
+                    if kernel_name in self.prohibited_kernels:
+                        memory_manager.invoke('delete', key=kernel_name)
+                    else:
+                        memory_manager.invoke('put', key=kernel_name, value=new_item)
+        
+        memory_manager = StoreInstructionRetrieverTool(
+            dsl=self.dsl,
+            agent="translator", 
+            store=self.store_factory
+            )
+        # Update instructions
+        inst_path = os.path.join(self.docs_folder, 'scalar_instructions.yaml')
+        if os.path.exists(inst_path):
+            with open(os.path.join(self.docs_folder, 'scalar_instructions.yaml')) as f:
+                instructions = yaml.safe_load(f)
+            
+            for key, val in instructions.items():
+                memory_manager.invoke('put', key=key, value=val)
 
-    optimizer_db_path = os.path.join(database_folder, "optimizer_cce_kernels.jsonl")
-    with open(optimizer_db_path, 'w') as f:
-        for item in optimizer_db:
-            f.write(json.dumps(item) + "\n")
+    def _update_optimizer_db(self):
+        memory_manager = StoreExampleRetrieverTool(
+            dsl=self.dsl,
+            agent="optimizer", 
+            store=self.store_factory
+            )
+        # Update examples
+        for kernel_name in os.listdir(self.kernels_folder):
+            optimized_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_optimizer.{self.kernel_file_extension}'), recursive=True)
+            if self.dsl == 'triton':
+                original_file_all = glob.glob(os.path.join(self.kernels_folder, kernel_name, '*.py'), recursive=True)
+                original_file = list(filter(lambda x: 'optimizer' not in os.path.basename(x), original_file_all))
+            elif self.dsl == 'cce':
+                original_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_memory_translator.cce'), recursive=True)
+            optimized_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer.{self.kernel_file_extension}'), recursive=True))
+            original_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, 'partition_optimizer_manager_*.txt'), recursive=True))
+            if optimized_partition_files and original_partition_files:
+                for i, (optimized_partition_file, original_partition_file) in enumerate(zip(optimized_partition_files, original_partition_files)):
+                    with open(optimized_partition_file, 'r') as f:
+                        optimized_partition = f.read()
+                    with open(original_partition_file, 'r') as f:
+                        original_partition = f.read()
+                    new_item = f"Kernel optimization example using partitions in {self.dsl}. Original partition:\n{original_partition}\nOptimized partition:\n{optimized_partition}"
+                    if kernel_name in self.prohibited_kernels:
+                        memory_manager.invoke('delete', key=f'{kernel_name}_partition_{i}')
+                    else:
+                        memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}', value=new_item)
+            elif optimized_file:
+                with open(optimized_file[0], 'r') as f:
+                    optimized_kernel = f.read()
+                    new_item = f"Kernel optimization in {self.dsl}:\n{optimized_kernel}"
+                    if original_file:
+                        with open(original_file[0], 'r') as f:
+                            original_kernel = f.read()
+                        new_item = f"Kernel optimization example in {self.dsl}. Original kernel:\n{original_kernel}\nOptimized kernel:\n{optimized_kernel}\n"
+                    if kernel_name in self.prohibited_kernels:
+                        memory_manager.invoke('delete', key=kernel_name)
+                    else:
+                        memory_manager.invoke('put', key=kernel_name, value=new_item)
+        
+        memory_manager = StoreInstructionRetrieverTool(
+            dsl=self.dsl,
+            agent="optimizer", 
+            store=self.store_factory
+            )
+        # Update instructions
+        inst_path = os.path.join(self.docs_folder, 'vector_instructions.yaml')
+        if os.path.exists(inst_path):
+            with open(inst_path) as f:
+                instructions = yaml.safe_load(f)
+            
+            for key, val in instructions.items():
+                memory_manager.invoke('put', key=key, value=val)
 
-def update_tester_db(dsl: str):
-    if dsl == 'cce':
-        kernels_folder = os.path.join(KERNEL_PATH, 'triton2cce') 
-        database_folder = os.path.join(DATABASE_PATH, 'triton2cce') 
-        keyword = 'ascend'
-        kernel_file_extension = 'cce'
-        host_file_extension = 'cpp'
-    elif dsl == 'triton':
-        kernels_folder = os.path.join(KERNEL_PATH, 'triton2triton')
-        database_folder = os.path.join(DATABASE_PATH, 'triton2triton') 
-        keyword = 'cuda'
-        kernel_file_extension = 'py'
-        host_file_extension = 'py'
-    else:
-        raise ValueError(f"Unknown dsl: {dsl}")
-    os.makedirs(database_folder, exist_ok=True)
-    os.makedirs(kernels_folder, exist_ok=True)
-    tester_db = []
-    for path in os.listdir(kernels_folder):
-        host_files = sorted(glob.glob(os.path.join(kernels_folder, path, f'*_optimizer_{keyword}_host.{host_file_extension}'), recursive=True))
-        optimized_files = sorted(glob.glob(os.path.join(kernels_folder, path, f'*_optimizer.{kernel_file_extension}'), recursive=True))
-        if host_files:
-            for host_file, optimized_file in zip(host_files, optimized_files):
-                with open(host_file, 'r') as f:
-                    host_code = f.read()
-                with open(optimized_file, 'r') as f:
-                    optimized_code = f.read()
-                new_item = {"text": f"Host code:\n{host_code}\nCCE code:\n{optimized_code}"}
-                tester_db.append(new_item)
+    def _update_tester_db(self):
+        memory_manager = StoreHostRetrieverTool(
+            dsl=self.dsl,
+            agent="tester", 
+            store=self.store_factory
+            )
+        for kernel_name in os.listdir(self.kernels_folder):
+            # Optimizer partitions host codes
+            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer_{self.keyword}_host.{self.host_file_extension}'), recursive=True))
+            optimized_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer.{self.kernel_file_extension}'), recursive=True))
+            if host_files and optimized_files:
+                for i, (host_file, optimized_file) in enumerate(zip(host_files, optimized_files)):
+                    with open(host_file, 'r') as f:
+                        host_code = f.read()
+                    with open(optimized_file, 'r') as f:
+                        optimized_code = f.read()
+                    new_item = f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{optimized_code}"
+                    memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}_optimizer', value=new_item)
 
-    tester_db_path = os.path.join(database_folder, "tester_host_codes.jsonl")
-    with open(tester_db_path, 'w') as f:
-        for item in tester_db:
-            f.write(json.dumps(item) + "\n")
+            # Translator partitions host codes
+            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator_{self.keyword}_host.{self.host_file_extension}'), recursive=True))
+            translated_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator.{self.kernel_file_extension}'), recursive=True))
+            if host_files and translated_files:
+                for i, (host_file, translated_file) in enumerate(zip(host_files, translated_files)):
+                    with open(host_file, 'r') as f:
+                        host_code = f.read()
+                    with open(translated_file, 'r') as f:
+                        translated_code = f.read()
+                    new_item = f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{translated_code}"
+                    memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}_translator', value=new_item)
 
-def update_agents_db(prohibited_kernels: list[str], dsl: str):
-    # Update translator_cce_kernels db
-    update_translator_db(prohibited_kernels)
+    def update(self):
+        # Update translator_cce_kernels db
+        self._update_translator_db()
 
-    # Update optimizer_cce_kernels db
-    update_optimizer_db(prohibited_kernels, dsl)
+        # Update optimizer_cce_kernels db
+        self._update_optimizer_db()
 
-    # Update tester_host_codes db
-    update_tester_db(dsl)
+        # Update tester_host_codes db
+        self._update_tester_db()
+
+class FilesDataBase:
+    def __init__(self, dsl: str, prohibited_kernels: list[str]):
+        if dsl == 'cce':
+            self.kernels_folder = os.path.join(DATABASE_PATH, 'triton2cce', 'kernels') 
+            self.kernel_file_extension = 'cce'
+            self.host_file_extension = 'cpp'
+            self.keyword = 'ascend'
+        elif dsl == 'triton':
+            self.kernels_folder = os.path.join(DATABASE_PATH, 'triton2triton', 'kernels')
+            self.kernel_file_extension = 'py'
+            self.host_file_extension = 'py'
+            self.keyword = 'cuda'
+        else:
+            raise ValueError(f"Unknown dsl: {dsl}")
+        os.makedirs(self.kernels_folder, exist_ok=True)
+        self.prohibited_kernels = prohibited_kernels
+        self.translator_db = []
+        self.optimizer_db = []
+        self.tester_db = []
+        self.dsl = dsl
+        self.translator_db_path = os.path.join(self.kernels_folder, "translator_example_kernels.jsonl")
+        self.optimizer_db_path = os.path.join(self.kernels_folder, "optimizer_example_kernels.jsonl")
+        self.tester_db_path = os.path.join(self.kernels_folder, "tester_example_host.jsonl")
+
+    def _update_translator_db(self):
+        for kernel_name in os.listdir(self.kernels_folder):
+            if kernel_name in self.prohibited_kernels:
+                continue
+            translated_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_translator.{self.kernel_file_extension}'), recursive=True)
+            original_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, '*.py'), recursive=True)
+            translator_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator.{self.kernel_file_extension}'), recursive=True))
+            original_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, 'partition_translator_manager_*.txt'), recursive=True))
+            if translator_partition_files and original_partition_files:
+                for translator_partition_file, original_partition_file in zip(translator_partition_files, original_partition_files):
+                    with open(translator_partition_file, 'r') as f:
+                        translated_partition = f.read()
+                    with open(original_partition_file, 'r') as f:
+                        original_partition = f.read()
+                    new_item = {"text": f"Kernel translation example using partitions from Triton to {self.dsl}. Original partition:\n{original_partition}\nTranslated partition:\n{translated_partition}"}
+                    self.translator_db.append(new_item)
+            elif translated_file:
+                with open(translated_file[0], 'r') as f:
+                    translated_kernel = f.read()
+                new_item = {"text": f"Kernel translation example Triton to {self.dsl}:\n{translated_kernel}"}
+                if original_file:
+                    with open(original_file[0], 'r') as f:
+                        original_kernel = f.read()
+                    new_item = {"text": f"Kernel translation example Triton to {self.dsl}. Original kernel:\n{original_kernel}\nTranslated kernel:\n{translated_kernel}\n"}
+                    self.translator_db.append(new_item)
+
+        with open(self.translator_db_path, 'w') as f:
+            for item in self.translator_db:
+                f.write(json.dumps(item) + "\n")
+
+    def _update_optimizer_db(self):
+        for kernel_name in os.listdir(self.kernels_folder):
+            if kernel_name in self.prohibited_kernels:
+                continue
+            optimized_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_optimizer.{self.kernel_file_extension}'), recursive=True)
+            if self.dsl == 'triton':
+                original_file_all = glob.glob(os.path.join(self.kernels_folder, kernel_name, '*.py'), recursive=True)
+                original_file = list(filter(lambda x: 'optimizer' not in os.path.basename(x), original_file_all))
+            elif self.dsl == 'cce':
+                original_file = glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_memory_translator.cce'), recursive=True)
+            optimized_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer.{self.kernel_file_extension}'), recursive=True))
+            original_partition_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, 'partition_optimizer_manager_*.txt'), recursive=True))
+            if optimized_partition_files and original_partition_files:
+                for optimized_partition_file, original_partition_file in zip(optimized_partition_files, original_partition_files):
+                    with open(optimized_partition_file, 'r') as f:
+                        optimized_partition = f.read()
+                    with open(original_partition_file, 'r') as f:
+                        original_partition = f.read()
+                    new_item = {"text": f"Kernel optimization example using partitions in {self.dsl}. Original partition:\n{original_partition}\nOptimized partition:\n{optimized_partition}"}
+                    self.optimizer_db.append(new_item)
+            elif optimized_file:
+                with open(optimized_file[0], 'r') as f:
+                    optimized_kernel = f.read()
+                    new_item = {"text": f"Kernel optimization in {self.dsl}:\n{optimized_kernel}"}
+                    if original_file:
+                        with open(original_file[0], 'r') as f:
+                            original_kernel = f.read()
+                        new_item = {"text": f"Kernel optimization example in {self.dsl}. Original kernel:\n{original_kernel}\nOptimized kernel:\n{optimized_kernel}\n"}
+                    self.optimizer_db.append(new_item)
+
+        with open(self.optimizer_db_path, 'w') as f:
+            for item in self.optimizer_db:
+                f.write(json.dumps(item) + "\n")
+
+    def _update_tester_db(self):
+        for kernel_name in os.listdir(self.kernels_folder):
+            # Optimizer partitions host codes
+            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer_{self.keyword}_host.{self.host_file_extension}'), recursive=True))
+            optimized_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer.{self.kernel_file_extension}'), recursive=True))
+            if host_files and optimized_files:
+                for host_file, optimized_file in zip(host_files, optimized_files):
+                    with open(host_file, 'r') as f:
+                        host_code = f.read()
+                    with open(optimized_file, 'r') as f:
+                        optimized_code = f.read()
+                    new_item = {"text": f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{optimized_code}"}
+                    self.tester_db.append(new_item)
+
+            # Translator partitions host codes
+            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator_{self.keyword}_host.{self.host_file_extension}'), recursive=True))
+            translated_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_translator.{self.kernel_file_extension}'), recursive=True))
+            if host_files and translated_files:
+                for host_file, translated_file in zip(host_files, translated_files):
+                    with open(host_file, 'r') as f:
+                        host_code = f.read()
+                    with open(translated_file, 'r') as f:
+                        translated_code = f.read()
+                    new_item = {"text": f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{translated_code}"}
+                    self.tester_db.append(new_item)
+
+        with open(self.tester_db_path, 'w') as f:
+            for item in self.tester_db:
+                f.write(json.dumps(item) + "\n")
+
+    def update(self):
+        # Update translator_cce_kernels db
+        self._update_translator_db()
+
+        # Update optimizer_cce_kernels db
+        self._update_optimizer_db()
+
+        # Update tester_host_codes db
+        self._update_tester_db()
 
 def main(args):
-    update_agents_db(args.prohibited_kernels, args.dsl)
+    # files_db = FilesDataBase(args.dsl, args.prohibited_kernels)
+    files_db = StoreDataBase(args.dsl, args.prohibited_kernels)
+    files_db.update()
 
 if __name__ == "__main__":
     parser = ArgumentParser(description='Multi-Agent System CCE Kernel Generation DataBase Update')

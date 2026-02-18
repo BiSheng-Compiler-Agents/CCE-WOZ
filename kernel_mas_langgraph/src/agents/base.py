@@ -15,9 +15,6 @@ from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from kernel_mas_langgraph.src.utils import AgentLogger, LogLevel
-from langmem import create_manage_memory_tool, create_search_memory_tool, create_prompt_optimizer
-from langmem.prompts.gradient import DEFAULT_GRADIENT_PROMPT, DEFAULT_GRADIENT_METAPROMPT 
-from langmem.prompts.metaprompt import DEFAULT_METAPROMPT
 from kernel_mas_langgraph import PROMPT_PATH, OUTPUT_PATH
 from langmem.prompts.types import AnnotatedTrajectory
 from langgraph.types import StateSnapshot, Command
@@ -27,35 +24,39 @@ import os
 import yaml
 from langchain.agents.middleware.human_in_the_loop import ApproveDecision, EditDecision, RejectDecision
 from langgraph.types import Command, Interrupt
+from langgraph.checkpoint.memory import InMemorySaver
 import tempfile
 import subprocess
 import time
+from langgraph.store.postgres import PostgresStore
+from kernel_mas_langgraph.src.tools import MemoryManager
+from langchain.messages import AnyMessage
 
 Decision = ApproveDecision | EditDecision | RejectDecision
 
 class BaseAgent(ABC):
     def __init__(self,
-                 model: str | BaseChatModel,
-                 tools: Sequence[BaseTool | Callable | dict[str, Any]] | None = None,
-                 system_prompt: str | SystemMessage | None = None,
-                 middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (),
-                 response_format: ResponseFormat[ResponseT] | type[ResponseT] | None = None,
-                 state_schema: type[AgentState[ResponseT]] | None = None,
-                 context_schema: type[ContextT] | None = None,
-                 checkpointer: Checkpointer | None = None,
-                 store: BaseStore | None = None,
-                 interrupt_before: list[str] | None = None,
-                 interrupt_after: list[str] | None = None,
-                 debug: bool = False,
-                 name: str | None = None,
-                 cache: BaseCache | None = None,
-                 kernel_path: str | None = None,
-                 experiment: str | None = None,
-                 **kwargs
-                 ):
+                *,
+                model: str | BaseChatModel,
+                tools: Sequence[BaseTool | Callable | dict[str, Any]] | None = None,
+                system_prompt: str | SystemMessage | None = None,
+                middleware: Sequence[AgentMiddleware[StateT_co, ContextT]] = (),
+                response_format: ResponseFormat[ResponseT] | type[ResponseT] | None = None,
+                state_schema: type[AgentState[ResponseT]] | None = None,
+                context_schema: type[ContextT] | None = None,
+                checkpointer: Checkpointer | None = None,
+                store: BaseStore | None = None,
+                interrupt_before: list[str] | None = None,
+                interrupt_after: list[str] | None = None,
+                debug: bool = False,
+                name: str | None = None,
+                cache: BaseCache | None = None,
+                kernel_path: str | None = None,
+                experiment: str | None = None,
+                prompt_optimizer = None,
+                **kwargs
+                ):
 
-  
-        
         self.model = model
         self.tools = tools
         self.system_prompt = system_prompt
@@ -77,14 +78,14 @@ class BaseAgent(ABC):
         self.recursion_limit = kwargs.get("recursion_limit", 25)
         self.time_limit = kwargs.get("time_limit", None)
         self.terminate_when_failed = kwargs.get("terminate_when_failed", False)
-        self.prompt_optimizer_config = kwargs.get("prompt_optimizer", None)
+        self.prompt_optimizer = prompt_optimizer
         self.hitl_cooldown_time = kwargs.get("hitl_cooldown_time", None)
+        self.dsl = kwargs.get("dsl", "cce")
         self.resume = kwargs.get("resume", False)
 
-        assert not (checkpointer is False and self.prompt_optimizer_config is not None), \
+        assert not (checkpointer is False and self.prompt_optimizer is not None), \
         "checkpointer cannot be False for prompt optimization!"     
         
-        self._create_prompt_optimizer()
         self._create_update_agent()
 
     def _create_update_agent(self):
@@ -103,34 +104,6 @@ class BaseAgent(ABC):
                                   name=self.name,
                                   cache=self.cache
                                   )
-
-    def _create_prompt_optimizer(self):
-        # gradient_prompt and meta_prompt can be specified in the 'config' of prompt_optimizer_config
-        # to provide custom prompts for critiquing and updating.
-        self.prompt_optimizer = None
-        if self.prompt_optimizer_config:
-            if self.prompt_optimizer_config.get('kind', "gradient") == "gradient":
-                gradient_prompt_file = self.prompt_optimizer_config.get('config', {}).get('gradient_prompt', None)
-                gradient_prompt = DEFAULT_GRADIENT_PROMPT
-                if gradient_prompt_file:
-                    with open(os.path.join(PROMPT_PATH, f'{gradient_prompt_file}.yaml'), 'r') as f:
-                        gradient_prompt = yaml.safe_load(f)
-                    self.prompt_optimizer_config.setdefault("config", {})["gradient_prompt"] = gradient_prompt
-                metaprompt_file = self.prompt_optimizer_config.get('config', {}).get('metaprompt', None)
-                metaprompt = DEFAULT_GRADIENT_METAPROMPT
-                if metaprompt_file:
-                    with open(os.path.join(PROMPT_PATH, f'{metaprompt_file}.yaml'), 'r') as f:
-                        metaprompt = yaml.safe_load(f)
-                    self.prompt_optimizer_config.setdefault("config", {})["metaprompt"] = metaprompt
-            elif self.prompt_optimizer_config.get('kind', "gradient") == "metaprompt":
-                metaprompt_file = self.prompt_optimizer_config.get('config', {}).get('metaprompt', None)
-                metaprompt = DEFAULT_METAPROMPT
-                if metaprompt_file:
-                    with open(os.path.join(PROMPT_PATH, f'{metaprompt_file}.yaml'), 'r') as f:
-                        metaprompt = yaml.safe_load(f)
-                    self.prompt_optimizer_config.setdefault("config", {})["metaprompt"] = metaprompt
-
-            self.prompt_optimizer = create_prompt_optimizer(self.model, **self.prompt_optimizer_config)
 
     def _optimize_prompt(self,
                         config: RunnableConfig,
@@ -273,7 +246,22 @@ class BaseAgent(ABC):
         return modified_requests, time_spent_in_hitl
     
     def _reset_state(self, thread_id: str):
-        self.checkpointer.delete_thread(thread_id=thread_id)
+        if isinstance(self.checkpointer, InMemorySaver):
+            self.checkpointer.delete_thread(thread_id=thread_id)
+
+    def _extract_episodes(self, config: RunnableConfig, max_steps: int = 1):
+        self.logger.log_human_messages("Extracting episodes...")
+        last_state = list(self.agent.get_state_history(config))[0].values
+        messages = last_state.get('messages', [])
+        if messages:
+            memory_manager = MemoryManager(
+                dsl=self.dsl,
+                agent=self.name.lower(), 
+                model=self.model,
+                store=self.store
+                )
+            memory_manager.update('put', messages=messages, max_steps=max_steps)
+        self.logger.log_human_messages("Extracting episodes completed.")
     
     def stream_agent(self, config: RunnableConfig, user_prompt: str, context: Dict[str, Any]) -> Dict[str, Any]:
         self.logger.log_task(user_prompt, self.agent.name)

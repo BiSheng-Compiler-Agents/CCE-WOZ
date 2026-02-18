@@ -72,7 +72,7 @@ FSM_CONFIG_CCE = {
             FSMStateTypes.INIT: ['partitioner'],
             FSMStateTypes.PARTITIONED: ['translator'],
             FSMStateTypes.TRANSLATED: ['combiner'],
-            FSMStateTypes.COMBINED: ['final_answer']
+            FSMStateTypes.COMBINED: ['episode_retriever', 'final_answer']
         }
     },
     "translator": {
@@ -91,9 +91,9 @@ FSM_CONFIG_CCE = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
-            FSMStateTypes.TESTED: ['final_answer', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load']
+            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load']
         }
     },
     "optimizer_manager": {
@@ -118,7 +118,7 @@ FSM_CONFIG_CCE = {
             FSMStateTypes.INIT: ['partitioner'],
             FSMStateTypes.PARTITIONED: ['optimizer'],
             FSMStateTypes.OPTIMIZED: ['combiner'],
-            FSMStateTypes.COMBINED: ['final_answer']
+            FSMStateTypes.COMBINED: ['episode_retriever', 'final_answer']
         }
     },
     "optimizer": {
@@ -138,7 +138,7 @@ FSM_CONFIG_CCE = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'instruction_retriever', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
             FSMStateTypes.TESTED: ['debugger']
         }
@@ -168,7 +168,7 @@ FSM_CONFIG_TRITON = {
             FSMStateTypes.INIT: ['partitioner'],
             FSMStateTypes.PARTITIONED: ['optimizer'],
             FSMStateTypes.OPTIMIZED: ['combiner'],
-            FSMStateTypes.COMBINED: ['final_answer']
+            FSMStateTypes.COMBINED: ['episode_retriever', 'final_answer']
         }
     },
     "optimizer": {
@@ -188,7 +188,7 @@ FSM_CONFIG_TRITON = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'triton_language_search', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
             FSMStateTypes.TESTED: ['debugger']
         }

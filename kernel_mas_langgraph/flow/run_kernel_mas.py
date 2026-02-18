@@ -22,9 +22,8 @@ import logging
 from jinja2 import Template
 from pathlib import Path
 import uuid
-from langmem import create_manage_memory_tool, create_search_memory_tool, create_prompt_optimizer
 from langgraph.pregel import Pregel
-from kernel_mas_langgraph.flow.run_create_db import update_agents_db
+from kernel_mas_langgraph.flow.run_create_db import FilesDataBase, StoreDataBase
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langgraph.types import Command, Interrupt
@@ -72,7 +71,13 @@ def main(args):
     tracer = trace.get_tracer(__name__)
 
     # Update RAG database:
-    update_agents_db(args.prohibited_kernels, args.dsl)
+    store_config = globals.get('store', {})
+    store_class = store_config.get('class', None)
+    if store_class == 'DataBase':
+        db_updater = StoreDataBase(store_config=store_config, dsl=args.dsl, prohibited_kernels=args.prohibited_kernels)
+        db_updater.update()
+    file_updater = FilesDataBase(dsl=args.dsl, prohibited_kernels=args.prohibited_kernels)
+    file_updater.update()
 
     # Create MAS
     factory = AgentFactory()

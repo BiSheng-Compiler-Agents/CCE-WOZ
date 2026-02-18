@@ -81,8 +81,6 @@ class Debugger(BaseAgent):
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
                 config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
-            # Reset states 
-            self._reset_state(thread_id)
 
             agent = runtime.context["agent"]
             partition_number = runtime.context.get("partition_number", 0)
@@ -95,8 +93,14 @@ class Debugger(BaseAgent):
                 "partition_number": partition_number
                 }
             for i in range(self.num_retries):
+                # Reset states 
+                self._reset_state(thread_id)
                 try:
                     result = self.stream_agent(config, user_message, context)
+
+                    # Extract episodes
+                    self._extract_episodes(config)
+
                     break
                 except GraphRecursionError:
                     if self.prompt_optimizer and i < self.num_retries - 1:
@@ -104,8 +108,8 @@ class Debugger(BaseAgent):
                         self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
                     
-                    # Reset states 
-                    self._reset_state(thread_id)
+                    # Extract episodes
+                    self._extract_episodes(config)
                     
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:

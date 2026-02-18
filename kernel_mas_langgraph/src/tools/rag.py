@@ -17,10 +17,27 @@ import yaml
 import time
 from langchain.tools import tool
 from kernel_mas_langgraph.src.tools import BaseTool
+from enum import Enum
+from langgraph.store.base import BaseStore
+from langchain.tools import InjectedToolCallId, ToolRuntime
+from langgraph.types import Command
+from pydantic import BaseModel, Field
 
 logger = get_logger(__name__)
 
-class ExampleRetrieverTool(BaseTool):
+class MemoryArchives(Enum):
+    EPISODES = "episodes"
+    INSTRUCTIONS = "instructions"
+    EXAMPLES = "examples"
+
+class SearchMethod(Enum):
+    SEMANTIC = "semantic"
+    KEY = "key"
+
+class ArgsSchema(BaseModel):
+    query: str = Field(..., description="The query to perform. This should be semantically close to your target information. Use the affirmative form rather than a question.")
+
+class FileExampleRetrieverTool(BaseTool):
     def __init__(self, doc_paths: List[str], split: bool=False,
                 topk: int = 10, retriever: str = "bm25",
                 language: str = None,
@@ -181,7 +198,7 @@ class ExampleRetrieverTool(BaseTool):
         return wrapped_tool_call
     
 
-class HostRetrieverTool(ExampleRetrieverTool):
+class FileHostRetrieverTool(FileExampleRetrieverTool):
     def __init__(self, doc_paths, split = False, topk = 10, retriever = "bm25", language = None, **kwargs):
         super().__init__(doc_paths, split, topk, retriever, language, **kwargs)
 
@@ -199,12 +216,8 @@ class HostRetrieverTool(ExampleRetrieverTool):
 
         return wrapped_tool_call
     
-class InstructionRetrieverTool(BaseTool):
-    def __init__(self, doc_path: str,
-                cooldown_limit = 60, 
-                tool_call_limit = 5,
-                **kwargs
-                ):
+class FileInstructionRetrieverTool(BaseTool):
+    def __init__(self, doc_path: str, **kwargs):
         
         _, ext = os.path.splitext(doc_path)
         if ext != '.yaml':
@@ -267,12 +280,227 @@ class InstructionRetrieverTool(BaseTool):
             return self._retrieve(query)
 
         return wrapped_tool_call
+    
+class StoreExampleRetrieverTool(BaseTool):
+    def __init__(self,
+                dsl: str, 
+                agent: str,     
+                store: BaseStore | None = None,    
+                ):
+                
+        self._store = store
+        self.namespace = ("examples", agent, dsl)
+            
+        # assert not (not self.store.index_config and search_method == 'semantic'), "Cannot perform semantic search with no indexer!"
+    
+    def _get(self, query: str, limit: int = 1, filter: Optional[dict[str, Any]] = None) -> str:
+        items = self.memory_manager.search(self.namespace, query=query, limit=limit, filter=filter)
+        if items:
+            retrieved = [
+                f"\n\n===== EXAMPLE {str(i)} =====\n" + list(item.dict()["value"].values())[0]
+                for i, item in enumerate(items)
+            ]
+    
+            return "\nRetrieved documents:\n" + "".join(retrieved)
+    
+        return "\nRetrieved documents:\n" + f"Could not find any information for query: {query}."
+
+    def _put(self, key: str = None, value: str = None, index: Literal[False] | list[str] | None = None) -> None:
+        value_dict = {key: value}
+        self.memory_manager.put(namespace=self.namespace, key=key, value=value_dict, index=index)
+
+    def _delete(self, key: str) -> None:
+        self.memory_manager.delete(namespace=self.namespace, key=key)
+
+    def invoke(self,
+               op: str,
+               *,
+               key: str = None,
+               value: str = None,
+               index: Literal[False] | list[str] | None = None,
+               query: str = None,
+               limit: int = 1,
+               filter: Optional[dict[str, Any]] = None
+               ) -> None | str:
+        if callable(self._store):
+            with self._store() as self.memory_manager:
+                if op == "put":
+                    self._put(key=key, value=value, index=index)
+                elif op == "get":
+                    retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                    return retrieved
+                
+                elif op == "delete":
+                    self._delete(key=key)
+                else:
+                    raise ValueError(f"Unknown memory operation: {op}")
+        else:
+            self.memory_manager = self._store
+            if op == "put":
+                self._put(key=key, value=value, index=index)
+            elif op == "get":
+                retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                return retrieved
+                
+            elif op == "delete":
+                self._delete(key=key)
+            else:
+                raise ValueError(f"Unknown memory operation: {op}")
+
+    @property
+    def tool_call(self):
+        @tool(name_or_callable='example_retriever', args_schema=ArgsSchema)
+        def wrapped_tool_call(query: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str | Command:
+            """
+            Uses semantic search to retrieve the example kernels that could be most relevant to answer your query.
+            
+            """
+            if not self._store:
+                self._store = runtime.store
+            return self.invoke('get', query=query)
+        
+        return wrapped_tool_call
+    
+
+class StoreHostRetrieverTool(StoreExampleRetrieverTool):
+    def __init__(self,
+                dsl: str, 
+                agent: str,     
+                store: BaseStore | None = None,):
+        super().__init__(dsl, agent, store)
+
+    @property
+    def tool_call(self):
+        @tool(name_or_callable='host_retriever', args_schema=ArgsSchema)
+        def wrapped_tool_call(query: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+            """
+            Uses semantic search to retrieve template host codes that could be most relevant to answer your query.
+            
+            """
+            if not self._store:
+                self._store = runtime.store
+            return self.invoke('get', query=query)
+
+        return wrapped_tool_call
+    
+class StoreInstructionRetrieverTool(BaseTool):
+    def __init__(self,
+                dsl: str, 
+                agent: str,     
+                search_method: str = 'semantic',
+                store: BaseStore | None = None,    
+                ):
+
+        try:
+            self.search_method = SearchMethod(search_method).value
+        except ValueError:
+            raise ValueError(f"Unknown search_method: {search_method}!")
+                
+        self._store = store
+        self.search_method = search_method
+        self.namespace = ("instructions", agent, dsl)
+            
+        # assert not (not self.store.index_config and search_method == 'semantic'), "Cannot perform semantic search with no indexer!"
+
+    def _get(self, query: str, limit: int = 1, filter: Optional[dict[str, Any]] = None) -> str:
+        if self.search_method == "key":
+            try:
+                instruction = re.findall(r"Guide for instruction (.*?)(?:\.|$)", query)[-1]
+            except IndexError:
+                return "Provide your query for an instruction in format: Guide for instruction 'instruction name'"
+
+            key = instruction.strip("'")
+            item = self.memory_manager.get(namespace=self.namespace, key=key)
+            if item:
+                return "\nRetrieved documents:\n" + item.dict()["value"][key]
+        else: 
+            items = self.memory_manager.search(self.namespace, query=query, limit=limit, filter=filter)
+            if items:
+                retrieved = [
+                    f"\n\n===== INSTRUCTION {str(i)} =====\n" + list(item.dict()["value"].values())[0]
+                    for i, item in enumerate(items)
+                ]
+        
+                return "\nRetrieved documents:\n" + "".join(retrieved)
+    
+        return "\nRetrieved documents:\n" + f"Could not find any information for query: {query}."
+
+    def _put(self, key: str, value: str, index: Literal[False] | list[str] | None = None) -> None:
+        value_dict = {key: value}
+        self.memory_manager.put(namespace=self.namespace, key=key, value=value_dict, index=index)
+
+    def _delete(self, key: str) -> None:
+        self.memory_manager.delete(namespace=self.namespace, key=key)
+
+    def invoke(self,
+               op: str,
+               *,
+               key: str = None,
+               value: str = None,
+               index: Literal[False] | list[str] | None = None,
+               query: str = None,
+               limit: int = 1,
+               filter: Optional[dict[str, Any]] = None
+               ) -> None | str:
+        if callable(self._store):
+            with self._store() as self.memory_manager:
+                if op == "put":
+                    self._put(key=key, value=value, index=index)
+                elif op == "get":
+                    retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                    return retrieved
+                
+                elif op == "delete":
+                    self._delete(key=key)
+                else:
+                    raise ValueError(f"Unknown memory operation: {op}")
+        else:
+            self.memory_manager = self._store
+            if op == "put":
+                self._put(key=key, value=value, index=index)
+            elif op == "get":
+                retrieved = self._get(query=query, limit=limit, filter=filter)
+
+                return retrieved
+                
+            elif op == "delete":
+                self._delete(key=key)
+            else:
+                raise ValueError(f"Unknown memory operation: {op}")
+
+    @property
+    def tool_call(self):
+        @tool(name_or_callable='instruction_retriever', args_schema=ArgsSchema)
+        def wrapped_tool_call(query: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str | Command:
+            """
+            Uses semantic search to retrieve the instruction guides for a requested instruction in your query.
+            
+            """
+            if not self._store:
+                self._store = runtime.store
+            return self.invoke('get', query=query)
+        
+        return wrapped_tool_call
 
 if __name__ == "__main__":
-    rag_tool = ExampleRetrieverTool(['/home/s00929845/Codes/t-llm-compiler/kernel_mas/database/optimizer_cce_kernels.jsonl'],
-                                language='cpp', retriever='vector',
-                                chunk_size=500, 
-                                chunk_overlap=20,
-                                split=True, topk=3)
-    information = rag_tool.tool_call.invoke({"query": "example for matrix multiplication"})
-    print(information)
+    from kernel_mas_langgraph.src.register import AgentFactory
+    # rag_tool = ExampleRetrieverTool(['/home/s00929845/Codes/t-llm-compiler/kernel_mas/database/optimizer_cce_kernels.jsonl'],
+    #                             language='cpp', retriever='vector',
+    #                             chunk_size=500, 
+    #                             chunk_overlap=20,
+    #                             split=True, topk=3)
+    store_config = {
+            "class": "DataBase",
+            "index_config":{
+                "embed_type": "all-MiniLM-L6-v2",
+                "fields": None
+            }
+        }
+    store_cm = AgentFactory.register_store(store_config)
+    with store_cm() as store:
+        rag_tool = StoreInstructionRetrieverTool(dsl='triton', agent='optimizer', search_method='semantic', store=store)
+        information = rag_tool.invoke('get', query="Guide for vlds")
+        print(information)

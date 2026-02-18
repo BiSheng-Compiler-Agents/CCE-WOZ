@@ -7,7 +7,7 @@ from kernel_mas_langgraph.src.tools import BaseTool
 from kernel_mas_langgraph.src.agents import BaseAgent
 import argparse
 from functools import partial, wraps
-from kernel_mas_langgraph import PROMPT_PATH
+from kernel_mas_langgraph import PROMPT_PATH, DB_URI
 from langchain.agents import create_agent
 import os
 import yaml
@@ -17,9 +17,14 @@ import inspect
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from langgraph.store.base import IndexConfig
+from langgraph.store.postgres.base import PostgresIndexConfig, ANNIndexConfig
 from langchain.embeddings import init_embeddings
 from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.store.postgres import PostgresStore  
+from langgraph.store.postgres import PostgresStore
+from langmem.prompts.gradient import DEFAULT_GRADIENT_PROMPT, DEFAULT_GRADIENT_METAPROMPT 
+from langmem.prompts.metaprompt import DEFAULT_METAPROMPT
+from langmem import create_prompt_optimizer
+from langchain_core.language_models import BaseChatModel
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -196,7 +201,8 @@ class AgentFactory:
     EMBED_MODELS = {
         "all-MiniLM-L6-v2": {
             "model": "sentence-transformers/all-MiniLM-L6-v2",
-            "provider": "huggingface"
+            "provider": "huggingface",
+            "dims": 384
         }
     }
     def __init__(self):
@@ -228,7 +234,8 @@ class AgentFactory:
         
         self._agents.update(discovered_agents)
 
-    def _register_checkpointer(self, checkpoint_config: str | bool | None = None):
+    @staticmethod
+    def register_checkpointer(checkpoint_config: str | bool | None = None):
         """
         - True enables persistent checkpointing for this subgraph. (Same behaviour as the InMemorySaver)
         - False disables checkpointing, even if the parent graph has a checkpointer.
@@ -250,17 +257,75 @@ class AgentFactory:
 
         return checkpoint_config
 
-    def _register_store(self, store_config: Dict[str, Any] | None = None):
+    @staticmethod
+    def register_store(store_config: Dict[str, Any] | None = None):
         if store_config:
-            dim = store_config.get("dim", 1536)
-            embed_type = store_config.get("embed_type", "all-MiniLM-L6-v2")
-            if embed_type not in list(AgentFactory.EMBED_MODELS.keys()):
-                raise ValueError(f"Unspported embedding model type: {embed_type}!")
-            embed_metadata = AgentFactory.EMBED_MODELS[embed_type]
-            embed = init_embeddings(embed_metadata["model"], provider=embed_metadata["provider"])
-            fields = store_config.get("fields", None)
-            index = IndexConfig(dim=dim, embed=embed, fields=fields)
-            return InMemoryStore(index=index)
+            store_type = store_config.get("class")
+            if store_type == "InMemory":
+                index_config = store_config.get("index_config")
+                index = None
+                if index_config:
+                    embed_type = index_config.get("embed_type", "all-MiniLM-L6-v2")
+                    if embed_type not in list(AgentFactory.EMBED_MODELS.keys()):
+                        raise ValueError(f"Unspported embedding model type: {embed_type}!")
+                    embed_metadata = AgentFactory.EMBED_MODELS[embed_type]
+                    embed = init_embeddings(embed_metadata["model"], provider=embed_metadata["provider"])
+                    fields = index_config.get("fields", None)
+                    index = IndexConfig(dims=embed_metadata["dims"], embed=embed, fields=fields)
+                return InMemoryStore(index=index)
+            elif store_type == "DataBase":
+                index_config = store_config.get("index_config")
+                index = None
+                if index_config:
+                    distance_type = index_config.get("distance_type", "cosine")
+                    kind = index_config.get("kind", "hnsw")
+                    vector_type = index_config.get("vector_type", "vector")
+                    ann_index_config = ANNIndexConfig(kind=kind, vector_type=vector_type)
+                    embed_type = index_config.get("embed_type", "all-MiniLM-L6-v2")
+                    if embed_type not in list(AgentFactory.EMBED_MODELS.keys()):
+                        raise ValueError(f"Unspported embedding model type: {embed_type}!")
+                    embed_metadata = AgentFactory.EMBED_MODELS[embed_type]
+                    embed = init_embeddings(embed_metadata["model"], provider=embed_metadata["provider"])
+                    fields = index_config.get("fields", None)
+                    index = PostgresIndexConfig(ann_index_config=ann_index_config,
+                                                distance_type=distance_type,
+                                                dims=embed_metadata["dims"],
+                                                embed=embed,
+                                                fields=fields
+                                                )
+                return lambda: PostgresStore.from_conn_string(DB_URI, index=index)
+            else:
+                raise ValueError(f"Unknown store type: {store_type}!")
+
+        return None
+    
+    @staticmethod
+    def register_prompt_optimizer(prompt_optimizer_config: dict, model: BaseChatModel):
+        # gradient_prompt and meta_prompt can be specified in the 'config' of prompt_optimizer_config
+        # to provide custom prompts for critiquing and updating.
+        if prompt_optimizer_config:
+            if prompt_optimizer_config.get('kind', "gradient") == "gradient":
+                gradient_prompt_file = prompt_optimizer_config.get('config', {}).get('gradient_prompt', None)
+                gradient_prompt = DEFAULT_GRADIENT_PROMPT
+                if gradient_prompt_file:
+                    with open(os.path.join(PROMPT_PATH, f'{gradient_prompt_file}.yaml'), 'r') as f:
+                        gradient_prompt = yaml.safe_load(f)
+                    prompt_optimizer_config.setdefault("config", {})["gradient_prompt"] = gradient_prompt
+                metaprompt_file = prompt_optimizer_config.get('config', {}).get('metaprompt', None)
+                metaprompt = DEFAULT_GRADIENT_METAPROMPT
+                if metaprompt_file:
+                    with open(os.path.join(PROMPT_PATH, f'{metaprompt_file}.yaml'), 'r') as f:
+                        metaprompt = yaml.safe_load(f)
+                    prompt_optimizer_config.setdefault("config", {})["metaprompt"] = metaprompt
+            elif prompt_optimizer_config.get('kind', "gradient") == "metaprompt":
+                metaprompt_file = prompt_optimizer_config.get('config', {}).get('metaprompt', None)
+                metaprompt = DEFAULT_METAPROMPT
+                if metaprompt_file:
+                    with open(os.path.join(PROMPT_PATH, f'{metaprompt_file}.yaml'), 'r') as f:
+                        metaprompt = yaml.safe_load(f)
+                    prompt_optimizer_config.setdefault("config", {})["metaprompt"] = metaprompt
+
+            return create_prompt_optimizer(model, **prompt_optimizer_config)
 
         return None
 
@@ -307,11 +372,15 @@ class AgentFactory:
 
         # Register checkpointer
         checkpointer_config = agent_params.pop("checkpointer", None)
-        checkpointer = self._register_checkpointer(checkpointer_config)
+        checkpointer = self.register_checkpointer(checkpointer_config)
 
         # Register store
         store_config = agent_params.pop("store", None)
-        store = self._register_store(store_config)
+        store = AgentFactory.register_store(store_config)
+
+        # Register prompt optimizer
+        prompt_optimizer_config = agent_params.pop("prompt_optimizer", None)
+        prompt_optimizer = AgentFactory.register_prompt_optimizer(prompt_optimizer_config, model)
 
         # Register state schema
         state_schema_class= agent_params.pop("state_schema", None)
@@ -324,7 +393,7 @@ class AgentFactory:
         agent = agent_cls(model=model, tools=tools, system_prompt=prompt_file,
                           middleware=middlewares, checkpointer=checkpointer,
                           state_schema=state_schema, context_schema=context_schema,
-                          store=store, name=agent_name, **agent_params)
+                          store=store, name=agent_name, prompt_optimizer=prompt_optimizer, **agent_params)
 
         logger.info(f'Registering agent {agent_name} successfully completed.')
         return agent, agent.agent, user_prompt
