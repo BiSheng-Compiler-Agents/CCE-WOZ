@@ -23,9 +23,9 @@ def parse_triton_kernel(code: str):
                 function_definition
                     (identifier) @function.name 
                     (parameters) @function.parameters
-            ) @function
+            ) 
             (#eq? @function.decorator "@triton.jit")
-    )
+    ) @function
 
     """
     query = Query(language, query_text)
@@ -62,18 +62,20 @@ def parse_cce_kernel(code: str):
     code_bytes = bytes(code, "utf-8")
     tree = Parser(language).parse(code_bytes)
     query_text = b"""
-        (linkage_specification) @function.linkage
-        (#eq? @function.linkage "extern 'C' __global__ [aicore]")
-        (
-            function_definition
-                (primitive_type) @function.return_type
-                (
-                    function_declarator
-                        (identifier) @function.name
-                        (parameter_list) @function.parameters
-                ) @function.declarator
-                (#eq? @function.return_type "void")
-        ) @function
+    (
+        translation_unit
+            (linkage_specification) @function.linkage
+            (
+                function_definition
+                    (primitive_type) @function.return_type
+                    (
+                        function_declarator
+                            (identifier) @function.name
+                            (parameter_list) @function.parameters
+                    ) @function.declarator
+            )
+            (#eq? @function.linkage "extern \\\"C\\\" __global__ \\[aicore\\]") 
+    ) @function
     """
     query = Query(language, query_text)
     cursor = QueryCursor(query)
@@ -96,6 +98,159 @@ def parse_cce_kernel(code: str):
                     cce_kernel_args_list += [identifier_node.text.decode()]
 
     return function, function_name, cce_kernel_args_list
+
+
+def parse_helion_kernel(code: str):
+    language = Language(tree_sitter_python.language())
+    code_bytes = bytes(code, "utf-8")
+    tree = Parser(language).parse(code_bytes)
+    query_text = b"""
+    (
+        decorated_definition
+            (
+                decorator
+                    (
+                        call
+                            (attribute) @function.decorator.call.attribute           
+                            (argument_list) @function.decorator.call.argument_list 
+                    ) @function.decorator.call
+            
+            ) @function.decorator
+            (#eq? @function.decorator.call.attribute "helion.kernel")
+            (
+                function_definition
+                    (identifier) @function.name 
+                    (parameters) @function.parameters
+            ) @function
+    ) @decorated_definition
+
+    """
+    query = Query(language, query_text)
+    cursor = QueryCursor(query)
+    patterns = cursor.captures(tree.root_node)
+    if not patterns or len(patterns['function.parameters']) != 1:
+        message = dedent('''
+                        Found zero or more than one helion kernel!
+                        Make sure to decorate your helion kernels with @helion.kernel(config=helion.Config(...)).
+                        ''')
+        raise KernelParseError(message)
+    
+    decorator_args_node = patterns['function.decorator.call.argument_list'][0]
+    for c in decorator_args_node.children:
+        if c.type == 'keyword_argument':
+            karg_identifier = list(filter(lambda x: x.type == 'identifier', c.children))[0]
+            if karg_identifier.text.decode() == "configs":
+                raise KernelParseError("You are not allowed to pass a list of configs in the @helion.kernel() decorator!")
+            elif karg_identifier.text.decode() == "config":
+                break
+    else:
+        raise KernelParseError("Could not find keyword argument config in the @helion.kernel() decorator!")
+    
+    function_name = patterns['function.name'][0].text.decode()
+    function = patterns['function'][0].text.decode()
+    decorator_call_argument_list_node = patterns['function.decorator.call.argument_list'][0] 
+    args_node = patterns['function.parameters'][0]
+    helion_kernel_args_list = []
+    previous_const_expre = False
+    for child in args_node.children:
+        is_constexpr = child.type == "typed_parameter"
+        is_nonconst_expr = child.type == "identifier"
+        if previous_const_expre and is_nonconst_expr:
+            raise KernelParseError("All hl.constexpr variables must be after non hl.constepxr variables!")
+        if is_constexpr:
+            previous_const_expre = True
+        if child.type == 'typed_parameter':
+            for child2 in child.children:
+                if child2.type == "identifier":
+                    helion_kernel_args_list += [child2.text.decode()]
+        elif child.type == "identifier":
+            helion_kernel_args_list += [child.text.decode()]
+
+    return function, function_name, helion_kernel_args_list, args_node, decorator_call_argument_list_node
+
+def extract_import_globals(code: str, language: str):
+    if language == 'python':
+        language = Language(tree_sitter_python.language())
+        code_bytes = bytes(code, "utf-8")
+        tree = Parser(language).parse(code_bytes)
+        query_text = b"""
+        (
+            module    
+                (expression_statement) @globals   
+        )
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        globals = ""
+        if patterns:
+            globals = '\n'.join([i.text.decode() for i in patterns['globals']])        
+
+        query_text = b"""
+        (import_statement) @imports   
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        imports = ""
+        if patterns:
+            imports = '\n'.join([i.text.decode() for i in patterns['imports']]) 
+
+        query_text = b"""
+        (import_from_statement) @import_froms 
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        import_froms = ""
+        if patterns:
+            import_froms = '\n'.join([i.text.decode() for i in patterns['import_froms']]) 
+        import_globals = (
+            f'{imports}\n'
+            f'{import_froms}\n'
+            f'{globals}\n'
+        )
+    elif language == 'cpp':
+        language = Language(tree_sitter_cpp.language())
+        code_bytes = bytes(code, "utf-8")
+        tree = Parser(language).parse(code_bytes)
+        query_text = b"""
+        (preproc_include) @includes 
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        includes = ""
+        if patterns:
+            includes = '\n'.join([i.text.decode() for i in patterns['includes']]) 
+        query_text = b"""
+        (preproc_def) @defines 
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        defines = ""
+        if not patterns:
+            message = dedent(f'''
+                Could not find `grid_dim` in your host code! Please specify it using #define.  
+                ''').strip()
+            raise Exception(message)
+        defines = '\n'.join([i.text.decode() for i in patterns['defines']]) 
+        grid_dim_define = list(filter(lambda x: any([child.type == 'identifier' and child.text.decode() == 'grid_dim' for child in x.children]), patterns['defines']))
+        if not grid_dim_define:
+            message = dedent(f'''
+                Could not find `grid_dim` in your host code! Please specify it using #define.  
+                ''').strip()
+            raise Exception(message)
+            
+        import_globals = (
+            f'{includes}\n'
+            f'{defines}\n'
+        )
+    else:
+        raise ValueError(f"Unknown language value: {language}!")
+
+    return import_globals
 
 class AscendHostConstructorTool:
     def __init__(self,
@@ -739,22 +894,9 @@ class AscendHostConstructorTool:
             f'{define_check}\n'
         )
 
-        # Extract tester includes
-        debugger_includes = re.findall(r'^\s*#include\s.*', self.minimal_host_code, re.MULTILINE)
-        if debugger_includes:
-            includes += '\n'.join([i.strip() for i in debugger_includes]) + '\n'
-
-        # Extract tester defines
-        debugger_defines = re.findall(r'^\s*#define\s.*', self.minimal_host_code, re.MULTILINE)
-        if debugger_defines:
-            defines += '\n'.join([i.strip() for i in debugger_defines]) + '\n'
-
-        match = re.search(r'^\s*#define\sgrid_dim\s.+', self.minimal_host_code, re.MULTILINE)
-        if not match:
-            message = dedent(f'''
-                Could not find `grid_dim` in your host code! Please specify it using #define.  
-                ''').strip()
-            raise Exception(message)
+        includes_defines = extract_import_globals(self.minimal_host_code, language='cpp')
+        includes_defines += '\n' + includes + '\n'
+        includes_defines += '\n' + defines + '\n'
 
         predefined_functions = dedent(r'''
         template <typename T>
@@ -841,8 +983,7 @@ class AscendHostConstructorTool:
         ''')
 
         defines_includes = (
-            f'{includes}\n'
-            f'{defines}\n'
+            f'{includes_defines}\n'
             f'{predefined_functions}\n'
         )
     
@@ -1092,21 +1233,10 @@ class CudaHostConstructorTool:
         {kernel_import}
         ''')
 
-        defines = f'{define_epsilon}\n'
-        
         # Extract tester imports
-        debugger_includes = re.findall(r'^\s*import\s+.+', self.minimal_host_code, re.MULTILINE)
-        if debugger_includes:
-            includes += '\n'.join([i.strip() for i in debugger_includes]) + '\n'
-
-        # match = re.search(r'^\s*GRID_DIM\s*=\s*.+', self.host_code, re.MULTILINE)
-        # if not match:
-        #     message = dedent(f'''
-        #         Could not find `GRID_DIM` in your host code! Please specify it as a global variable.  
-        #         ''').strip()
-        #     raise Exception(message)
-        
-        # defines += match.group(0) + '\n'
+        globals_imports = extract_import_globals(self.minimal_host_code, language='python')
+        includes += '\n' + globals_imports + '\n'
+        includes += '\n' + define_epsilon + '\n'
 
         predefined_functions = dedent(r'''
         class MisMatchError(AssertionError):
@@ -1160,7 +1290,6 @@ class CudaHostConstructorTool:
 
         defines_includes = (
             f'{includes}\n'
-            f'{defines}\n'
             f'{predefined_functions}\n'
         )
     

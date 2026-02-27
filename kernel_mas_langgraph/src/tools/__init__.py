@@ -5,7 +5,7 @@ from .fileio import FileLoadTool, FileSaveTool
 from .rag import FileExampleRetrieverTool, FileInstructionRetrieverTool, FileHostRetrieverTool, StoreExampleRetrieverTool, StoreHostRetrieverTool, StoreInstructionRetrieverTool
 from .partition import TSPTool, PartitionTool
 from .combiner import CCECombinerTool, TritonCombinerTool
-from .final_answer import CCEFinalAnswerTool, TritonFinalAnswerTool
+from .final_answer import CCEFinalAnswerTool, TritonFinalAnswerTool, HelionFinalAnswerTool
 from .web_search import TritonLanguageTool
 from .memory import MemoryManager
 
@@ -29,6 +29,7 @@ __all__ = [
     'TritonCombinerTool',
     'CCEFinalAnswerTool',
     'TritonFinalAnswerTool',
+    'HelionFinalAnswerTool',
     'TritonLanguageTool',
     'MemoryManager'
 ]

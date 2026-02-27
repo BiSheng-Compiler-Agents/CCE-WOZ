@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 import os
 from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
 from langgraph.errors import GraphRecursionError
-from kernel_mas_langgraph.src.utils import TaskFailedError
+from kernel_mas_langgraph.src.utils import TaskFailedError, Helion
 from langgraph.types import RetryPolicy
 from langgraph.types import interrupt
 import json
@@ -37,7 +37,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    code: str = Field(..., description="The original Triton kernel code which should be translated to cce kernel. This could be the name of the file containing the Triton kernel as well")
+    code: str = Field(..., description="The original Triton kernel code which should be translated helion/cce kernel. This could be the name of the file containing the Triton kernel as well")
 
 class Translator(BaseAgent):
     def __init__(self,
@@ -76,6 +76,9 @@ class Translator(BaseAgent):
             )
         
         self.partition = kwargs.get('partition', False)
+        helion_flags = kwargs.get('helion_flags', {})
+        epsilon = kwargs.get('epsilon', 0.1)
+        self.helion_optimizer = Helion(self.kernel_path, self.experiment, helion_flags, epsilon)
 
     @property
     def agent_call(self):
@@ -101,9 +104,10 @@ class Translator(BaseAgent):
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            file_name = f'{kernel_name}_partition_{partition_number}_translator.cce' \
+            file_extension = 'py' if self.dsl == 'triton' else 'cce'
+            file_name = f'{kernel_name}_partition_{partition_number}_translator.{file_extension}' \
             if self.partition else \
-                f'{kernel_name}_translator.cce'
+                f'{kernel_name}_translator.{file_extension}'
             cce_file = os.path.join(output_dir, file_name)
             if self.resume and os.path.isfile(cce_file):
                 with open(cce_file, 'r') as f:
@@ -173,6 +177,13 @@ class Translator(BaseAgent):
             is_final_answer = result.get("is_final_answer", False)
             self.logger.log_final_answer(final_answer, self.agent.name)
 
+            # Overwrite translator's final answer with Helion's best answer 
+            if not self.partition and self.dsl == 'triton':
+                self.logger.log_human_messages("Running Helion optimizer...")
+                final_answer = self.helion_optimizer.optimize(final_answer)
+                self.logger.log_human_messages("Running Helion optimizer successfully completed!")
+                self.logger.log_final_answer(final_answer, "Helion")
+            
             if is_final_answer:
                 with open(cce_file, 'w') as f:
                     f.write(final_answer)

@@ -1,14 +1,14 @@
 {
-    "config": "triton2cce/optimize_fsm_partition_all_hitl_mem",
+    "config": "triton2triton/optimize_fsm_hitl",
     "kernels": [
-        "flash_attention/flash_attention_kernel.cce"
+        "Triton_kernels/fused_softmax/fused_softmax_kernel.py"
     ],
     "repeat": 4,
     "metric": "pass",
-    "experiment": "flash",
+    "experiment": "test",
     "prohibited_kernels": [],
-    "resume": true,
-    "dsl": "cce",
+    "resume": false,
+    "dsl": "triton",
     "ccec_path": "/home/s00929845/llvm-project/build/bin",
     "bishengir_path": "/home/s00929845/AscendNPU-IR/build/bin"
 

@@ -146,6 +146,67 @@ FSM_CONFIG_CCE = {
 }
 
 FSM_CONFIG_TRITON = {
+    "manager": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.TRANSLATED,
+            },
+            FSMStateTypes.TRANSLATED: {
+                0: FSMStateTypes.TRANSLATED,
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['translator_manager', 'translator'],
+            FSMStateTypes.TRANSLATED: ['optimizer_manager', 'optimizer']
+        }
+    },
+    "translator_manager": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.PARTITIONED
+            },
+            FSMStateTypes.PARTITIONED: {
+                0: FSMStateTypes.PARTITIONED,
+                1: FSMStateTypes.TRANSLATED
+            },
+            FSMStateTypes.TRANSLATED: {
+                0: FSMStateTypes.TRANSLATED,
+                1: FSMStateTypes.COMBINED
+            },
+            FSMStateTypes.COMBINED: {
+                0: FSMStateTypes.COMBINED,
+            }
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['partitioner'],
+            FSMStateTypes.PARTITIONED: ['translator'],
+            FSMStateTypes.TRANSLATED: ['combiner'],
+            FSMStateTypes.COMBINED: ['episode_retriever', 'final_answer']
+        }
+    },
+    "translator": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.COMPILED,
+            },
+            FSMStateTypes.COMPILED: {
+                0: FSMStateTypes.COMPILED,
+                1: FSMStateTypes.TESTED,
+                -1: FSMStateTypes.INIT
+            },
+            FSMStateTypes.TESTED: {
+                0: FSMStateTypes.TESTED,
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load'],
+            FSMStateTypes.COMPILED: ['tester'],
+            FSMStateTypes.TESTED: ['final_answer', 'episode_retriever', 'example_retriever', 'triton_language_search', 'file_load']
+        }
+    },
     "optimizer_manager": {
         "transitions": {
             FSMStateTypes.INIT: {
@@ -210,6 +271,7 @@ class FSM(AgentMiddleware):
     def __init__(self, dsl: str, **kwargs):
 
         self.logger = AgentLogger()
+        self.dsl = dsl 
         if dsl == "triton":
             self.fsm_config = FSM_CONFIG_TRITON
         elif dsl == "cce":
@@ -222,7 +284,7 @@ class FSM(AgentMiddleware):
 
         agent = runtime.context["agent"]
         default_val = FSMStateTypes.INIT
-        if agent == "manager":
+        if agent == "manager" and self.dsl == 'cce':
             input_type = runtime.context["input_type"]
             if input_type == '.py':
                 default_val = FSMStateTypes.TRITON_INIT

@@ -10,9 +10,6 @@ from pathlib import Path
 from jsonschema import validate
 from kernel_mas_langgraph import DATASET_PATH
 import shutil
-import inspect
-import triton
-import importlib
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -150,7 +147,7 @@ def check_config(config: Dict) -> None:
     logger.info("Conent of config file:")
     logger.info(json.dumps(config, indent=4))
 
-def read_kernel(kernel_path: str, dsl: str) -> Tuple[str, str]:
+def read_kernel(kernel_path: str) -> Tuple[str, str]:
     """
     Reads Triton kernel file and checks for validity of the specified path
     """

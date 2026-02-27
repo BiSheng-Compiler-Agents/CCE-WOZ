@@ -17,7 +17,7 @@ from argparse import ArgumentParser
 import json
 from phoenix.otel import register
 from opentelemetry import trace
-from kernel_mas_langgraph import DATASET_PATH, CONFIG_PATH, RECURSION_LIMIT
+from kernel_mas_langgraph import DATASET_PATH, CONFIG_PATH, RECURSION_LIMIT, OUTPUT_PATH
 import logging
 from jinja2 import Template
 from pathlib import Path
@@ -27,6 +27,8 @@ from kernel_mas_langgraph.flow.run_create_db import FilesDataBase, StoreDataBase
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langgraph.types import Command, Interrupt
+import shutil
+import tempfile
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -86,7 +88,7 @@ def main(args):
     agent_cls, agent, user_prompt = factory.create_agent(config)
 
     # read kernel
-    kernel_code, file_extension = read_kernel(args.kernel_path, args.dsl)
+    kernel_code, file_extension = read_kernel(args.kernel_path)
 
     # Run the MAS 
     user_prompt = user_prompt.replace('{ORIGINAL}', kernel_code)
@@ -114,6 +116,22 @@ def main(args):
 
     logger.info('Running agent successfully completed.')   
 
+def main_wrapper(args):
+    kernel_dir = os.path.dirname(args.kernel_path)
+    kernel_dir_full = os.path.join(DATASET_PATH, kernel_dir)
+    experiment_dir = os.path.join(OUTPUT_PATH, args.experiment, kernel_dir)
+    basename = os.path.basename(args.kernel_path)
+    kernel_name = basename.split('.')[0]
+    with tempfile.TemporaryDirectory(prefix=f"{kernel_name}_copy_", dir=DATASET_PATH) as temp_path:
+        shutil.copytree(kernel_dir_full, temp_path, dirs_exist_ok=True)
+        relative_temp_path = str(Path(temp_path).relative_to(DATASET_PATH))
+        args.kernel_path = os.path.join(relative_temp_path, basename)
+        main(args)
+        temp_experiment_dir = os.path.join(OUTPUT_PATH, args.experiment, relative_temp_path)
+        if os.path.exists(temp_experiment_dir):
+            shutil.copytree(temp_experiment_dir, experiment_dir, dirs_exist_ok=True)
+            shutil.rmtree(temp_experiment_dir)
+
 if __name__ == "__main__":
     parser = ArgumentParser(description='Multi-Agent System CCE Kernel Generation')
     parser.add_argument('--config', required=True, type=str, help="Name of the config file in configs folder to use for the translation.")
@@ -124,4 +142,4 @@ if __name__ == "__main__":
     parser.add_argument('--prohibited_kernels', nargs='*', type=str, default=[], help="List of prohibited kernels to not include in RAG databases.")
     args = parser.parse_args()
 
-    main(args)
+    main_wrapper(args)

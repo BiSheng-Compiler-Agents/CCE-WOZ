@@ -10,7 +10,7 @@ import logging
 from textwrap import dedent
 import shutil
 from kernel_mas_langgraph.src.tools import CCECTool
-from kernel_mas_langgraph.src.utils import get_logger, sftp_file_transfer, AscendHostConstructorTool, CudaHostConstructorTool
+from kernel_mas_langgraph.src.utils import get_logger, sftp_file_transfer, AscendHostConstructorTool, CudaHostConstructorTool, transfer_to_remote
 from kernel_mas_langgraph import OUTPUT_PATH
 import paramiko
 import re
@@ -134,50 +134,8 @@ class CCECorrectnessTool(BaseTool):
     def verify(self, host_file: str, output_dir: str, compile_only: bool) -> Dict:
         logger.info("Checking correctness of kernel...")
 
-        # Set up ssh client to the Davinci board
-        logger.info("Connecting to the Davinci board...")
-        ssh = paramiko.SSHClient()
-        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        ssh.connect(os.environ['SSH_HOSTIP'], username=os.environ['SSH_USERNAME'], password=os.environ['SSH_PASSWORD'])
-        logger.info("Connecting to the Davinci board successfully completed.")
-
-        # Set up sftp client for transfering files to Davinci board
-        logger.info(f"Transfering files at {output_dir} to the Davinci board...")
-        # Now enter experiment folder.
-        for _ in range(3):
-            try:
-                command = f'ls Kernel_MAS/{self.experiment}'
-                stdin, stdout, stderr = ssh.exec_command(command, timeout=60)
-                exit_status = stdout.channel.recv_exit_status()
-                error = stderr.read().decode().strip()
-                host_code_log = stdout.read().decode().strip() 
-                logger.info("Folder check response...\n")
-                if exit_status == 0:
-                    rmdir_command = f'rm -rf Kernel_MAS/{self.experiment}'
-                    logger.info(f'Deleting directory Kernel_MAS/{self.experiment}')
-                    stdin, stdout, stderr = ssh.exec_command(rmdir_command, timeout=60)
-                mkdir_command = f'mkdir -p Kernel_MAS/{self.experiment}'
-                logger.info(f'Creating directory Kernel_MAS/{self.experiment}')
-                stdin, stdout, stderr = ssh.exec_command(mkdir_command, timeout=60)
-            except TimeoutError:
-                logger.error('Command execution took longer than 60s! Trying again...')
-                time.sleep(1) # 1 second delay
-            sftp = ssh.open_sftp()
-            try:
-                epath = f'Kernel_MAS/{self.experiment}'
-                logger.info(f'Entering folder {epath}')
-                sftp.chdir(os.path.join(f'Kernel_MAS/{self.experiment}'))
-                sftp_file_transfer(sftp, output_dir)
-                break
-            except IOError:
-                logger.error('Experiment directory did not exist! Trying again...')
-                time.sleep(1) # 1 second delay
-            finally:
-                sftp.close()
-        else:
-            raise Exception('Could not transfer files to the remote machine!')
-        
-        logger.info(f"Transfering files at {output_dir} to the Davinci board successfully completed.")
+        # Transfer files to the remote machine
+        transfer_to_remote(output_dir, self.experiment)
 
         # Prepare g++ compiler command 
         flags = self.gpp_flags.get('compiler_flags', None)
@@ -203,6 +161,13 @@ class CCECorrectnessTool(BaseTool):
             gpp_command.extend(libs)
         gpp_command = ' '.join(gpp_command)
 
+        # Set up ssh client to the Davinci board
+        logger.info("Connecting to the Davinci board...")
+        ssh = paramiko.SSHClient()
+        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        ssh.connect(os.environ['SSH_HOSTIP'], username=os.environ['SSH_USERNAME'], password=os.environ['SSH_PASSWORD'])
+        logger.info("Connecting to the Davinci board successfully completed.")
+
         bash_path = os.path.join(os.environ['CANN_PATH'], 'latest/bin/setenv.bash')
         command = f'source {bash_path} && cd Kernel_MAS/{self.experiment} && {gpp_command}'
         logger.info("Compiling host code in the Davinci board...")
@@ -216,7 +181,9 @@ class CCECorrectnessTool(BaseTool):
             host_code_log = stdout.read().decode().strip() # make sure host code logs useful information cause it will be used by the agents!
         # raise error if kernel launch took too long
         except TimeoutError:
+            ssh.close() 
             raise Exception('Compiling host code took longer than 60s!')
+            
         logger.info("Compiling host code in the Davinci board successfully completed.")
 
         host_compilation_result = {
@@ -373,8 +340,11 @@ class TritonCorrectnessTool(BaseTool):
         else:
             return True, host_code, False, correctness_result['correctness_stderr']
  
-    def verify(self, host_file: str, output_dir: str) -> Dict:
+    def verify(self, host_file: str, output_dir: str) -> Tuple[Dict, Dict | None]:
         logger.info("Checking correctness of kernel...")
+
+        # Transfer iles to the remote machine
+        transfer_to_remote(output_dir, self.experiment)
 
         # Set up ssh client to the Davinci board
         logger.info("Connecting to the Davinci board...")
@@ -382,43 +352,7 @@ class TritonCorrectnessTool(BaseTool):
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         ssh.connect(os.environ['SSH_HOSTIP'], username=os.environ['SSH_USERNAME'], password=os.environ['SSH_PASSWORD'])
         logger.info("Connecting to the Davinci board successfully completed.")
-
-        # Set up sftp client for transfering files to Davinci board
-        logger.info(f"Transfering files at {output_dir} to the Davinci board...")
-        # Now enter experiment folder.
-        for _ in range(3):
-            try:
-                command = f'ls Kernel_MAS/{self.experiment}'
-                stdin, stdout, stderr = ssh.exec_command(command, timeout=60)
-                exit_status = stdout.channel.recv_exit_status()
-                error = stderr.read().decode().strip()
-                host_code_log = stdout.read().decode().strip() 
-                logger.info("Folder check response...\n")
-                if exit_status == 0:
-                    rmdir_command = f'rm -rf Kernel_MAS/{self.experiment}'
-                    logger.info(f'Deleting directory Kernel_MAS/{self.experiment}')
-                    stdin, stdout, stderr = ssh.exec_command(rmdir_command, timeout=60)
-                mkdir_command = f'mkdir -p Kernel_MAS/{self.experiment}'
-                logger.info(f'Creating directory Kernel_MAS/{self.experiment}')
-                stdin, stdout, stderr = ssh.exec_command(mkdir_command, timeout=60)
-            except TimeoutError:
-                logger.error('Command execution took longer than 60s! Trying again...')
-                time.sleep(1) # 1 second delay
-            sftp = ssh.open_sftp()
-            try:
-                epath = f'Kernel_MAS/{self.experiment}'
-                logger.info(f'Entering folder {epath}')
-                sftp.chdir(os.path.join(f'Kernel_MAS/{self.experiment}'))
-                sftp_file_transfer(sftp, output_dir)
-                break
-            except IOError:
-                logger.error('Experiment directory did not exist! Trying again...')
-                time.sleep(1) # 1 second delay
-            finally:
-                sftp.close()
-        else:
-            raise Exception('Could not transfer files to the remote machine!')
-
+        
         bash_path = os.environ['REMOTE_ENV_BASH']
         command = f'source {bash_path} && cd Kernel_MAS/{self.experiment} && python {host_file}'
         logger.info("Compiling host code in the Davinci board...")
@@ -432,7 +366,9 @@ class TritonCorrectnessTool(BaseTool):
             host_code_log = stdout.read().decode().strip() # make sure host code logs useful information cause it will be used by the agents!
         # raise error if kernel launch took too long
         except TimeoutError:
+            ssh.close() 
             raise Exception('Compiling host code took longer than 60s!')
+
         logger.info("Compiling host code in the Davinci board successfully completed.")
 
         if error and "MisMatchError" in error:

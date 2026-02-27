@@ -241,6 +241,7 @@ class BishengIRTool(BaseTool):
                 constexpr.append(f"{name}=16")
                 continue
             if "ptr" in name:
+                # TODO works only for 1D tensors
                 code += f"    {name} = torch.empty(n, device='cuda', dtype=torch.float32)\n"
                 args.append(name)
             else:

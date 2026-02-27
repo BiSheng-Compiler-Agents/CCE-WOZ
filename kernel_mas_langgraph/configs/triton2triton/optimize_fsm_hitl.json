@@ -29,6 +29,21 @@
                 "max_reflection_steps": 5
             }
         },
+        "store": {
+            "class": "DataBase",
+            "index_config":{
+                "embed_type": "all-MiniLM-L6-v2",
+                "fields": null
+            }
+        },
+        "helion_flags": {
+            "print_output_code": true,
+            "force_autotune": true,
+            "autotune_effort": "full",
+            "autotune_progress_bar": false,
+            "static_shapes": false,
+            "autotune_log_level": 0 
+        },
         "tool_call_limit": 10,
         "planning_interval": 10,
         "recursion_limit": 40,
@@ -64,6 +79,12 @@
                 }
             },
             {
+                "class": "FSM",
+                "params": {
+                    "dsl": "{{ dsl | tojson }}"
+                }
+            },
+            {
                 
                 "class": "dynamic_system_prompt", 
                 "params": {}
@@ -89,6 +110,115 @@
             }
         ],
         "managed_agents": [
+            {
+                "name": "Translator",
+                "class": "Translator",
+                "params": {
+                    "model": {
+                        "name": "Translator Model",
+                        "class": "ChatOpenAI",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {                            
+                            "class": "StoreExampleRetrieverTool",
+                            "params": { 
+                                "agent": "translator",
+                                "dsl": "{{ dsl | tojson }}"
+                            }
+                        },
+                        {
+                            "class": "TritonLanguageTool",
+                            "params": {}
+                        },
+                        {                            
+                            "class": "HelionFinalAnswerTool",
+                            "params": { 
+                                "bishengir_flags": "{{ bishengir_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
+                            }
+                        }   
+                    ],
+                    "middlewares": [
+                        {
+                            "class": "check_final_answer",
+                            "params": {}
+                        },
+                        {
+                            "class": "Supervisor",
+                            "params": {
+                                "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
+                                "openai_api_key": "EMPTY",
+                                "temperature": 0.6,
+                                "max_tokens": 3000,
+                                "top_p": 0.95,
+                                "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+                                "prompt_file": "triton2triton/optimize_fsm/supervisor_translator"
+                            }
+                        },
+                        {
+                            "class": "step_counter",
+                            "params": {}
+                        },
+                        {
+                            "class": "Trimming",
+                            "params": {
+                                "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                            }
+                        },
+                        {
+                            
+                            "class": "dynamic_system_prompt", 
+                            "params": {}
+                        },
+                        {
+                            "class": "Planning",
+                            "params": {
+                                "planning_interval": "{{ planning_interval }}",
+                                "prompt_file": "triton2triton/optimize_fsm/translator"
+                            }
+                        },
+                        {
+                            "class": "CheckInvalidTools",
+                            "params": {
+                                "dsl": "{{ dsl | tojson }}",
+                                "planning_interval": "{{ planning_interval }}",
+                                "check_empty_calls_only": true
+                            }
+                        },
+                        {
+                            "class": "HumanInTheLoopMiddleware",
+                            "params": {
+                                "interrupt_on": {
+                                    "final_answer": true
+                                }
+                            }
+                        },
+                        {
+                            "class": "check_agent_output",
+                            "params": {}
+                        }
+                    ],
+                    "managed_agents": [],
+                    "prompt": "triton2triton/optimize_fsm/translator",
+                    "state_schema": "TranslatorFSM",
+                    "recursion_limit":"{{ recursion_limit }}",
+                    "kernel_path": "{{ kernel_path | tojson }}",
+                    "experiment": "{{ experiment | tojson }}",
+                    "time_limit": "{{ time_limit }}",
+                    "num_retries":"{{ num_retries }}",
+                    "terminate_when_failed": "{{ terminate_when_failed }}",
+                    "prompt_optimizer": "{{ prompt_optimizer }}",
+                    "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
+                    "checkpointer": "default",
+                    "dsl": "{{ dsl | tojson }}",
+                    "helion_flags": "{{ helion_flags }}",
+                    "epsilon": "{{ epsilon }}",
+                    "resume": "{{ resume }}",
+                    "store": "{{ store }}"
+                }
+            },
             {
                 "name": "Optimizer",
                 "class": "Optimizer",
@@ -191,18 +321,15 @@
                     "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                     "checkpointer": "default",
                     "dsl": "{{ dsl | tojson }}",
-                    "resume": "{{ resume }}"
+                    "resume": "{{ resume }}",
+                    "store": "{{ store }}"
                 }
             }
         ],
         "prompt": "triton2triton/optimize_fsm/manager",
         "state_schema": "ManagerFSM",
         "checkpointer": "default",
-        "store": {
-            "dim": 1536,
-            "embed_type": "all-MiniLM-L6-v2",
-            "fields": null
-        }
+        "store": "{{ store }}"
     }
 }
 

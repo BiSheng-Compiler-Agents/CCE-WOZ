@@ -29,6 +29,7 @@ from kernel_mas_langgraph.src.utils import TaskFailedError
 from langchain_core.runnables import RunnableConfig
 import uuid
 from langgraph.checkpoint.memory import InMemorySaver
+from kernel_mas_langgraph.src.utils import Helion
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -69,6 +70,10 @@ class TranslatorManager(BaseAgent):
             cache=cache,
             **kwargs
             )
+        
+        helion_flags = kwargs.get('helion_flags', {})
+        epsilon = kwargs.get('epsilon', 0.1)
+        self.helion_optimizer = Helion(self.kernel_path, self.experiment, helion_flags, epsilon)
    
     @property
     def agent_call(self):
@@ -149,6 +154,13 @@ class TranslatorManager(BaseAgent):
             final_answer = result["messages"][-1].content
             is_final_answer = result.get("is_final_answer", False)
             self.logger.log_final_answer(final_answer, self.agent.name)
+
+             # Overwrite translator's final answer with Helion's best answer 
+            if self.dsl == 'triton':
+                self.logger.log_human_messages("Running Helion optimizer...")
+                final_answer = self.helion_optimizer.optimize(final_answer)
+                self.logger.log_human_messages("Running Helion optimizer successfully completed!")
+                self.logger.log_final_answer(final_answer, "Helion")
 
             if is_final_answer:
                 with open(cce_file, 'w') as f:

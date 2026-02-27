@@ -4,7 +4,7 @@ import triton
 import triton.language as tl
 import numpy as np
 import sys
-from vector_add_kernel import add_kernel
+from vector_add_kernel import run_kernel
 
 DEVICE = triton.runtime.driver.active.get_active_torch_device()
 EPSILON = 1e-4
@@ -117,9 +117,8 @@ def main():
     n_elements_copy = make_copy(n_elements)
     block_size_copy = make_copy(block_size)
 
-    grid = lambda meta: (triton.cdiv(n_elements, meta['BLOCK_SIZE']), )
     # tl.constexpr must be passed as keyword
-    add_kernel[grid](x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE=block_size)
+    run_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE=block_size)
 
     cpu_reference(x_ptr_copy, y_ptr_copy, output_ptr_copy, n_elements_copy, block_size_copy)
 
