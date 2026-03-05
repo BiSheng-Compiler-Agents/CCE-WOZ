@@ -26,6 +26,9 @@ import os
 from kernel_mas_langgraph import OUTPUT_PATH
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
+from langchain_core.runnables import RunnableConfig
+import uuid
+from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -75,31 +78,36 @@ class MemoryTranslator(BaseAgent):
             """This agent is specialized in optimizing the memory management of the CCE kernel.
 
             """
+            thread_id = str(uuid.uuid4())
+            config = runtime.config
+            if isinstance(self.checkpointer, InMemorySaver):
+                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+            # Reset states 
+            self._reset_state(thread_id)
+
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
             file_name = f'{kernel_name}_memory_translator.cce'
             cce_file = os.path.join(output_dir, file_name)
-
             user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
+            context = {
+                "agent": "memory_translator",
+                "recursion_limit": self.recursion_limit,
+                "time_limit": self.time_limit
+                }
             for i in range(self.num_retries):
                 try:
-                    self.logger.log_task(user_message, self.agent.name)
-                    result = self.agent.invoke({
-                        "messages": [{"role": "user", "content": user_message}]
-                    },
-                    context={
-                        "agent": "memory_translator",
-                        "recursion_limit": self.recursion_limit,
-                        "time_limit": self.time_limit
-                        }
-                    )
+                    result = self.stream_agent(config, user_message, context)
+
                     break
                 except GraphRecursionError:
                     if self.prompt_optimizer and i < self.num_retries - 1:
                         self.logger.log_human_messages("Running prompt optimizer...")
-                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
+
+                    self._reset_state(thread_id)
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 if self.terminate_when_failed:
@@ -112,7 +120,6 @@ class MemoryTranslator(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "memory_translated": False,
                     "fsm_state_transition": 0, 
                     })
 
@@ -131,7 +138,6 @@ class MemoryTranslator(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "memory_translated": is_final_answer,
                     "fsm_state_transition": 1 if is_final_answer else 0
                     })
 

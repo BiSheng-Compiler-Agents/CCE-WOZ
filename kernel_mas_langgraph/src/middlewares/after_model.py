@@ -5,31 +5,45 @@ from langchain_core.messages import HumanMessage
 from typing import Any
 from kernel_mas_langgraph.src.utils import AgentLogger
 from enum import auto, Enum
-from langchain.agents.middleware.types import AgentState, PrivateStateAttr, OmitFromInput, OmitFromOutput
+from langchain.agents.middleware.types import AgentState, AgentMiddleware, hook_config
 from langgraph.channels.ephemeral_value import EphemeralValue
 from .fsm import FSMCONFIG
 from langgraph.types import Command
+from langchain.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 
 logger = AgentLogger()
 
 # Invalid tool calls will still be executed if model calls them. Check for them here. 
-# TODO check for empty tool calls here
-@after_model(can_jump_to=["model"])
-def check_invalid_tools(state: AgentState, runtime: Runtime) -> dict[str, Any]:
-    fsm_state = state["fsm_state"] # should not be empty at this point
-    model_message = state["messages"][-1]
-    agent = runtime.context["agent"]
-    agent_fsm_config = FSMCONFIG.get(agent, None)
-    if agent_fsm_config:
-        valid_tools = agent_fsm_config["valid_tools"][fsm_state]
-        valid_tools_str = ','.join(valid_tools)
-        for tc in model_message.tool_calls:
-            if tc['name'] not in valid_tools:
+class CheckInvalidTools(AgentMiddleware):
+    def __init__(self, planning_interval: int):
+        super().__init__()
+        self.planning_interval = planning_interval
+
+    @hook_config(can_jump_to=["model"])
+    def after_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any]:
+        step = state["step"]
+        model_message = state["messages"][-1]
+        if isinstance(model_message, AIMessage):
+            if step % self.planning_interval != 0 and not model_message.tool_calls:
                 return Command(update={
-                    "messages": [
-                        HumanMessage(content=f"Invalid tool call {tc['name']}! You are only allowed to call from these tools:\n{valid_tools_str}")
-                    ],
-                    "jump_to": "model"
-                })
-        
-    return None
+                                        "messages": [
+                                            HumanMessage(content=f"No tool call found! Make sure to provide a tool call in your response!")
+                                        ],
+                                        "jump_to": "model"
+                                    })
+            agent = runtime.context["agent"]
+            agent_fsm_config = FSMCONFIG.get(agent, None)
+            if agent_fsm_config:
+                fsm_state = state["fsm_state"] # should not be empty at this point
+                valid_tools = agent_fsm_config["valid_tools"][fsm_state]
+                valid_tools_str = ','.join(valid_tools)
+                for tc in model_message.tool_calls:
+                    if tc['name'] not in valid_tools:
+                        return Command(update={
+                            "messages": [
+                                HumanMessage(content=f"Invalid tool call {tc['name']}! You are only allowed to call from these tools:\n{valid_tools_str}")
+                            ],
+                            "jump_to": "model"
+                        })
+            
+        return None

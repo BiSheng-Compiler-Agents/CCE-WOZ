@@ -6,7 +6,7 @@ Multi-Agent System CCE Kernel Generation is a tool to translate Triton kernels t
 
 Run the following:
 ```
-pip install -r kernel_mas/requirements.txt
+conda env create -f environment.yml
 ```
 
 ## Usage 

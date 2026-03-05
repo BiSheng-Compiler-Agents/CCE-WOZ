@@ -27,7 +27,7 @@ from langgraph.pregel import Pregel
 from kernel_mas_langgraph.flow.run_create_db import update_agents_db
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
-
+from langgraph.types import Command, Interrupt
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -77,11 +77,11 @@ def main(args):
     # Create MAS
     factory = AgentFactory()
     graph = agent_logger.visualize_agent_system(config)
-    graph.render("multi_agent_graph", format="png")
+    # graph.render("multi_agent_graph", format="png")
     agent_cls, agent, user_prompt = factory.create_agent(config)
 
     # read kernel
-    kernel_code = read_kernel(args.kernel_path)
+    kernel_code, file_extension = read_kernel(args.kernel_path)
 
     # Run the MAS 
     user_prompt = user_prompt.replace('{ORIGINAL}', kernel_code)
@@ -92,48 +92,16 @@ def main(args):
     # If the subagents don't call any tools the run is terminated.
     # Any channel in agent states need to get a value in runtime or they won't exist.
     # Only channels in input_schema of agents will be updated in runtime and nothing else. Even if we provide them!
-    agent_logger.log_task(user_prompt, title=agent.name)
     kernel_name = Path(os.path.dirname(args.kernel_path)).parts[-1]
     with tracer.start_as_current_span(kernel_name):
         try:
-            for namespace, step in agent.stream(  
-                {"messages": {"role": "user", "content": user_prompt}},
-                config,
-                context={"agent": agent.name.lower(),
-                        "recursion_limit": agent_cls.recursion_limit,
-                        "time_limit": agent_cls.time_limit
-                        },
-                subgraphs=True,
-                stream_mode="updates"
-                ):
-                for node_name, update in step.items():
-                    if node_name in ['Trimming.before_model']:
-                        continue
-                    if update:
-                        for message in update.get("messages", []):
-                            if isinstance(message, AIMessage):
-                                usage_metadata = message.usage_metadata
-                                agent_logger.log_ai_messages(
-                                    message.pretty_repr(),
-                                    usage_metadata,
-                                    level=LogLevel.INFO,
-                                )
-                            elif isinstance(message, ToolMessage):
-                                agent_logger.log_tool_messages(
-                                    message.pretty_repr(),
-                                    level=LogLevel.INFO,
-                                )
-                            elif isinstance(message, HumanMessage):
-                                agent_logger.log_human_messages(
-                                    message.pretty_repr(),
-                                    level=LogLevel.INFO,
-                                )
-                            else:
-                                pass
-                                # agent_logger.log(
-                                #     message,
-                                #     level=LogLevel.INFO,
-                                # )
+            context = {
+                "agent": agent.name.lower(),
+                "recursion_limit": agent_cls.recursion_limit,
+                "time_limit": agent_cls.time_limit,
+                "input_type": file_extension
+                }
+            agent_cls.stream_agent(config, user_prompt, context)
         except GraphRecursionError:
             logger.error('Reached max steps in the manager agent!')   
         except TaskFailedError as e:

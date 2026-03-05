@@ -83,6 +83,11 @@ system_prompt_init: |-
     39. You MUST perform tl.cos(x) using `scalar_cosf(x)` in cce. 
     You can retrieve more information about this instruction using `instruction_retriever` and query: Guide for instruction scalar_cosf 
     40. Make sure the memories you allocate using get_imm(offset) function do not overlap with each other otherwise cce kernel output will be incorrect. 
+    41. You can cast only int to float and float to int. So if you see an unsigned int, you have to first cast it to int then to float like:
+    float x2 = (float)(int) x1; 
+    42. The unified buffer memory can only fit 256KB data. To save memory, do the following:
+        1- You don't have to store all intermediate results in a kernel into an array. Where possible, just use float scalar variables to calculate intermediate results. 
+        2- Split the data into chunks where each chunk of data and its intermdiate arrays can fir into 256KB of memory. Make a for loop of the data chunks. 
 
     If you fail to follow any of the rules, the answer will be considered invalid.
 

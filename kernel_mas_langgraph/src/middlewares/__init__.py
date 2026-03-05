@@ -2,7 +2,7 @@ from .model_calls import dynamic_model, add_context
 from .fsm import FSM
 from .before_model import Trimming, check_final_answer, step_counter
 from .after_agent import check_agent_output
-from .after_model import check_invalid_tools
+from .after_model import CheckInvalidTools
 from .supervisor import Supervisor
 from .check_inputs import InputChecker
 from .planning import Planning
@@ -19,11 +19,12 @@ from langchain.agents.middleware import (
     LLMToolEmulator,
     ContextEditingMiddleware,
     ClearToolUsesEdit,
-    FilesystemFileSearchMiddleware
+    FilesystemFileSearchMiddleware,
+    HumanInTheLoopMiddleware 
 )
 
 __all__ = [
-    "check_invalid_tools",
+    "CheckInvalidTools",
     "check_agent_output",
     "Supervisor",
     "step_counter",
@@ -45,5 +46,6 @@ __all__ = [
     "LLMToolEmulator",
     "ContextEditingMiddleware",
     "ClearToolUsesEdit",
-    "FilesystemFileSearchMiddleware"
+    "FilesystemFileSearchMiddleware",
+    "HumanInTheLoopMiddleware"
 ]

@@ -126,8 +126,16 @@ class InputChecker(AgentMiddleware):
                 partition_number = request.runtime.context.get("partition_number", 0)
                 task = dedent(f'''
                             You have been given a cce kernel which you should test with the provided input sizes and grid dim values.
-                            The cpu_reference function logic MUST comply with the kernel stored in partition_{partition_number}.txt.
+                            The cpu_reference function logic MUST comply with the cce kernel stored in partition_optimizer_manager_{partition_number}.txt.
                             ''').strip()    
+                
+            if request.runtime.context["agent"] == "translator":
+                # Overwrite the task
+                partition_number = request.runtime.context.get("partition_number", 0)
+                task = dedent(f'''
+                            You have been given a cce kernel which you should test with the provided input sizes and grid dim values.
+                            The cpu_reference function logic MUST comply with the triton kernel stored in partition_translator_manager_{partition_number}.txt.
+                            ''').strip()
                 
             grid_dim = 1
             inputs_size = 64
@@ -205,13 +213,13 @@ class InputChecker(AgentMiddleware):
             task = dedent(f'''
                           You have been given a faulty cce kernel which is not correct. Please debug the kernel to ensure its correctness.
                           The debugged kernel must use vector instructions to implement the logic in the original correct cce kernel.
-                          The original correct cce kernel is stored in file partition_{partition_number}.txt.''').strip()
+                          The original correct cce kernel is stored in file partition_optimizer_manager_{partition_number}.txt.''').strip()
             modified_call = {**request.tool_call, "args": {"task": task, "cce_code": cce_code}}
             request = request.override(tool_call=modified_call)
                 
         elif request.runtime.context["agent"] == "optimizer_manager" and request.tool_call['name'] == "optimizer":
             kernel_path = os.path.dirname(self.kernel_path)
-            metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata.json')
+            metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata_optimizer_manager.json')
             if not os.path.exists(metadata_path):
                 return ToolMessage(
                         content="You must call the partitioner tool before calling optimizer!",
@@ -237,7 +245,38 @@ class InputChecker(AgentMiddleware):
             # Overwrite the task
             task = dedent(f'''
                           Optimize the cce code stored in the given file.''').strip()
-            modified_call = {**request.tool_call, "args": {"task": task, "cce_code": f'partition_{partition_number}.txt'}}
+            modified_call = {**request.tool_call, "args": {"task": task, "cce_code": f'partition_optimizer_manager_{partition_number}.txt'}}
+            request = request.override(tool_call=modified_call)
+
+        elif request.runtime.context["agent"] == "translator_manager" and request.tool_call['name'] == "translator":
+            kernel_path = os.path.dirname(self.kernel_path)
+            metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata_translator_manager.json')
+            if not os.path.exists(metadata_path):
+                return ToolMessage(
+                        content="You must call the partitioner tool before calling translator!",
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
+                        )
+
+            with open(metadata_path, 'r') as f:
+               metadata = json.load(f)
+            
+            total_partitions = len(metadata)
+            partition_number = request.state.get("partition_number", 0)
+            if partition_number >= total_partitions:
+                return ToolMessage(
+                        content="All of the partitions have been translated you should call combiner tool now!",
+                        tool_call_id=request.tool_call['id'],
+                        name=request.tool_call['name'],
+                        status="error"
+                        )
+
+            args = request.tool_call['args']
+            # Overwrite the task
+            task = dedent(f'''
+                          Translate the partial Triton code stored in the given file.''').strip()
+            modified_call = {**request.tool_call, "args": {"task": task, "triton_code": f'partition_translator_manager_{partition_number}.txt'}}
             request = request.override(tool_call=modified_call)
 
         elif request.runtime.context["agent"] == "tester" and request.tool_call['name'] == "correctness_verifier":

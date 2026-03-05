@@ -27,6 +27,9 @@ from kernel_mas_langgraph import OUTPUT_PATH
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 import json
+from langchain_core.runnables import RunnableConfig
+import uuid
+from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -77,9 +80,17 @@ class Optimizer(BaseAgent):
             """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
 
             """
+            thread_id = str(uuid.uuid4())
+            config = runtime.config
+            if isinstance(self.checkpointer, InMemorySaver):
+                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+            # Reset states 
+            self._reset_state(thread_id)
+
+            total_partitions = 0
             if self.partition:
                 kernel_path = os.path.dirname(self.kernel_path)
-                metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata.json')
+                metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata_optimizer_manager.json')
                 with open(metadata_path, 'r') as f:
                     metadata = json.load(f)
                 total_partitions = len(metadata)
@@ -92,28 +103,25 @@ class Optimizer(BaseAgent):
             if self.partition else \
                 f'{kernel_name}_optimizer.cce'
             cce_file = os.path.join(output_dir, file_name)
-
             user_message = f'Task:\n{task}\nCCE code/file:\n{cce_code}'
+            context={
+                "agent": "optimizer",
+                "recursion_limit": self.recursion_limit,
+                "time_limit": self.time_limit,
+                "partition_number": partition_number
+                }
             for i in range(self.num_retries):
                 try:
-                    self.logger.log_task(user_message, self.agent.name)
-                    result = self.agent.invoke({
-                        "messages": [{"role": "user", "content": user_message}]
-                    },
-                    context={
-                        "agent": "optimizer",
-                        "recursion_limit": self.recursion_limit,
-                        "time_limit": self.time_limit,
-                        "partition_number": partition_number
-                        }
-                    )
+                    result = self.stream_agent(config, user_message, context)
                     break
                 except GraphRecursionError:
                     # TODO ask feedback from user here
                     if self.prompt_optimizer and i < self.num_retries - 1:
                         self.logger.log_human_messages("Running prompt optimizer...")
-                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
+                    # Reset states 
+                    self._reset_state(thread_id)
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 if self.terminate_when_failed:
@@ -126,7 +134,6 @@ class Optimizer(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "optimized": False,
                     "fsm_state_transition": 0, 
                     })
                         
@@ -145,9 +152,9 @@ class Optimizer(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "optimized": is_final_answer,
                     "partition_number": partition_number,
-                    "fsm_state_transition": 1 if partition_number == total_partitions else 0
+                    "is_final_answer": is_final_answer if not self.partition else False,
+                    "fsm_state_transition": 1 if partition_number == total_partitions and self.partition else 0
                     })
 
         return wrapped_agent_call

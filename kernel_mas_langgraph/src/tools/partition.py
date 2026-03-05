@@ -24,7 +24,7 @@ import numpy as np
 from enum import Enum
 import re
 import tempfile
-from langchain.tools import tool
+from langchain.tools import tool, ToolRuntime
 from kernel_mas_langgraph.src.tools import BaseTool
 from langgraph.types import Command
 from langchain.tools import InjectedToolCallId
@@ -61,7 +61,7 @@ class PartitionTool(BaseTool):
         
         logger.info("Initializing partitioning tool successfully completed.")
 
-    def _run_partition(self, code: str) -> str:
+    def _run_partition(self, code: str, agent: str) -> str:
         logger.info(f'Invoking the partitioning tool...')
 
         # Write code into a cce file in a temporary directory
@@ -140,14 +140,14 @@ class PartitionTool(BaseTool):
         messages = []
         metadata = {}
         for i, (p, s, e) in enumerate(partitions):
-            file_name = f'partition_{i}.txt'
+            file_name = f'partition_{agent}_{i}.txt'
             path = os.path.join(output_dir, file_name)
             with open(path, 'w') as f:
                 f.write(p)
             metadata.update({f'Partition_{i}': {'startline': s, 'endline': e}})
             messages += [file_name] 
         
-        json_file = os.path.join(output_dir, 'metadata.json')
+        json_file = os.path.join(output_dir, f'metadata_{agent}.json')
         with open(json_file, 'w') as f:
             json.dump(metadata, f, indent=4)
         logger.info(f'Invoking the the partitioning tool successfully completed.')  
@@ -373,7 +373,7 @@ class PartitionTool(BaseTool):
     @property
     def tool_call(self):
         @tool(name_or_callable='partitioner', args_schema=ArgsSchema)
-        def wrapped_tool_call(code: str, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+        def wrapped_tool_call(code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that partitions long codes into smaller partitions.
 
@@ -381,7 +381,8 @@ class PartitionTool(BaseTool):
                 code: The long cce code which should be partitioned.
 
             """
-            status, message = self._run_partition(code)
+            agent = runtime.context["agent"]
+            status, message = self._run_partition(code, agent)
             if status:
                 return Command(update={
                         "messages": [
@@ -413,6 +414,12 @@ class TSPTool(BaseTool):
         """,
         "forloop": """
         (for_statement) @forloop
+        """,
+        "function.body": """
+        (
+        function_definition
+            body: (block) @function.body
+        )
         """
     }
     LANGUAGES = {
@@ -436,6 +443,8 @@ class TSPTool(BaseTool):
         if language not in TSPTool.LANGUAGES.keys():
             available_keys = ", ".join(TSPTool.LANGUAGES.keys())
             raise Exception(f"Invalid language! Please select from: {available_keys}.")
+        
+        assert not (partition_type == PARTITION_TYPE.MAXSIZE.value and query_type != "function.body"), "For max size partition, query type must be function.body!"
         self.query_type = query_type
         self.partition_type = partition_type
         self.ts_language = TSPTool.LANGUAGES[language]
@@ -466,7 +475,7 @@ class TSPTool(BaseTool):
         patterns = cursor.captures(tree.root_node)
         code_partitions = []
         if patterns:
-            code_partitions = [(code[p.start_byte:p.end_byte].decode(), p.start_point.row + 1, p.end_point.row + 1) for p in patterns[self.query_type]]
+            code_partitions = [(textwrap.dedent(code[p.start_byte:p.end_byte].decode()), int(p.start_byte), int(p.end_byte)) for p in patterns[self.query_type]]
 
         return code_partitions
 
@@ -483,6 +492,15 @@ class TSPTool(BaseTool):
         traverse(tree.root_node)
 
         return cost
+    
+    def _filter_code(self, code: bytes) -> bytes:
+        code_partitions = self.extract_query_patterns(code)
+        if len(code_partitions) > 1:
+            raise Exception("Found more than one function in the Triton kernel!")
+        f_bytes = bytes(code_partitions[0][0], "utf-8")
+        offset = code_partitions[0][1]
+        
+        return f_bytes, offset
     
     def _get_segments(self, code: bytes) -> Tuple[List[Tuple[int, int]], int]:
         # Implementation of algorithm in https://arxiv.org/abs/2401.03003
@@ -523,43 +541,47 @@ class TSPTool(BaseTool):
 
         return segments, min_cost
 
-    def extract_ast_aware_partitions(self, code: bytes) -> List[str]:
+    def extract_ast_aware_partitions(self, code: bytes, offset: int) -> List[Tuple[str, int, int]]:
         segments, _ = self._get_segments(code)
-        code_partitions = [code[s[0] : s[1]].decode() for s in segments]
+        code_partitions = [(textwrap.dedent(code[s[0] : s[1]].decode()), int(s[0]) + offset, int(s[1]) + offset) for s in segments]
 
         return code_partitions
     
-    def _partition(self, code: str) -> str:
+    def _partition(self, code: str, agent: str) -> Tuple[bool, str]:
         code = bytes(code, "utf-8")
         if self.partition_type == "maxsize":
-            partitions = self.extract_ast_aware_partitions(code)
+            code, offset = self._filter_code(code)
+            partitions = self.extract_ast_aware_partitions(code, offset)
         elif self.partition_type == "query":
             partitions = self.extract_query_patterns(code)
+
+        if not partitions:
+            return True, "No partitions are found!"
 
         kernel_dir = os.path.dirname(self.kernel_path)
         output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
         os.makedirs(output_dir, exist_ok=True)
+
+        metadata = {}
         messages = []
-        for i, p in enumerate(partitions):
-            file_name = f'partition_{i}.txt'
+        for i, (p, s, e) in enumerate(partitions):
+            file_name = f'partition_{agent}_{i}.txt'
             path = os.path.join(output_dir, file_name)
             with open(path, 'w') as f:
                 f.write(p)
+            metadata.update({f'Partition_{i}': {'startbyte': s, 'endbyte': e}})
             messages += [file_name] 
         
-        return "".join(
+        json_file = os.path.join(output_dir, f'metadata_{agent}.json')
+        with open(json_file, 'w') as f:
+            json.dump(metadata, f, indent=4)
+        
+        return True, "".join(
         [
             f"\n\n===== Saved partition {str(i)} at: =====\n" + m
             for i, m in enumerate(messages)
         ]
             )
-
-        # return "".join(
-        #     [
-        #         f"\n\n===== Partition {str(i)} =====\n" + p
-        #         for i, p in enumerate(partitions)
-        #     ]
-        #         )
 
     def ast_breaks(self, code: str) -> int:
         code = bytes(code, "utf-8") 
@@ -569,8 +591,8 @@ class TSPTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='partitioner', parse_docstring=True)
-        def wrapped_tool_call(code: str) -> str:
+        @tool(name_or_callable='partitioner', args_schema=ArgsSchema)
+        def wrapped_tool_call(code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that partitions long codes into smaller partitions.
 
@@ -578,7 +600,20 @@ class TSPTool(BaseTool):
                 code: The long cce code which should be partitioned.
 
             """
-            return self._partition(code)
+            agent = runtime.context["agent"]
+            status, message = self._partition(code, agent)
+            if status:
+                return Command(update={
+                        "messages": [
+                            ToolMessage(
+                                content=message,
+                                tool_call_id=tool_call_id
+                                )
+                            ],
+                        "fsm_state_transition": 1,
+                        })
+            
+            return message
         
         return wrapped_tool_call
 
@@ -586,7 +621,7 @@ if __name__ == "__main__":
     from argparse import ArgumentParser
     from kernel_mas_langgraph import DATASET_PATH
     parser = ArgumentParser()
-    parser.add_argument('--kernel', required=False, default="test.cce", type=str, help="Path to the cce kernel source code to partition.")
+    parser.add_argument('--kernel', required=False, default="unknown_fused_softmax/unknown_fused_softmax_kernel.py", type=str, help="Path to the cce kernel source code to partition.")
     args = parser.parse_args()
 
     cce_flags = {
@@ -603,22 +638,22 @@ if __name__ == "__main__":
                             "scalar_cce_kernels/exp2f.cce",
                             "scalar_cce_kernels/logf.cce"]
     }
-    # tsp = TSPTool(language='cpp', partition_type="maxsize", query_type="forloop",
-    #               save_partitions=True,
-    #               kernel_path="test.cce",
-    #               experiment='test_partition')
+    tsp = TSPTool(language='python', partition_type="maxsize", query_type="function.body",
+                  kernel_path=args.kernel,
+                  max_length=500,
+                  experiment='test_partition')
 
     with open(os.path.join(DATASET_PATH, args.kernel), 'r') as f:
         kernel = f.read()
 
-    # tsp.print_sexp(kernel)
-    # partitions = tsp(kernel)
-    # print(partitions)
-    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
-    partitioner = PartitionTool(compiler_options=cce_flags, cover_mode='max', kfold=1,
-                                kernel_path=args.kernel,
-                                min_size=1,
-                                experiment='test3')
-    _, partitions = partitioner._run_partition(kernel)
+    tsp.print_sexp(kernel)
+    partitions = tsp._partition(kernel, agent='translator_manager')
     print(partitions)
+    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
+    # partitioner = PartitionTool(compiler_options=cce_flags, cover_mode='max', kfold=1,
+    #                             kernel_path=args.kernel,
+    #                             min_size=1,
+    #                             experiment='test3')
+    # _, partitions = partitioner._run_partition(kernel)
+    # print(partitions)
     

@@ -5,7 +5,7 @@ from kernel_mas_langgraph.src.utils import get_logger
 import os
 from textwrap import dedent
 import re
-from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph import OUTPUT_PATH, DATASET_PATH
 import glob
 import json
 import textwrap
@@ -16,6 +16,7 @@ from langchain.tools import InjectedToolCallId
 from pydantic import BaseModel, Field
 from langchain.messages import ToolMessage
 from typing import * 
+from langchain.tools import ToolRuntime
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -28,7 +29,7 @@ class CombinerTool(BaseTool):
             self.kernel_path = kernel_path
             self.experiment = experiment
 
-    def _combine(self):
+    def _combine_optimized_partitions(self):
         kernel_name = os.path.basename(self.kernel_path).split('.')[0]
         kernel_path = os.path.dirname(self.kernel_path)
         path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path)
@@ -36,7 +37,7 @@ class CombinerTool(BaseTool):
         translator_file_name = f'{kernel_name}_memory_translator.cce' 
         if not os.path.isfile(os.path.join(path, translator_file_name)):
             message = dedent(f'''
-                             Could not find translator agent's output file with name {translator_file_name}!
+                             Could not find memory translator agent's output file with name {translator_file_name}!
                              ''')
 
             return False, message
@@ -44,7 +45,7 @@ class CombinerTool(BaseTool):
         with open(os.path.join(path, translator_file_name), 'r') as f:
             scalar_code = f.readlines()
     
-        metadata_file = 'metadata.json'
+        metadata_file = 'metadata_optimizer_manager.json'
         if not os.path.isfile(os.path.join(path, metadata_file)):
             message = dedent(f'''
                     Could not find metadata file for partitions!
@@ -129,15 +130,121 @@ class CombinerTool(BaseTool):
 
         return True, ''.join(vectorized_code)
     
+    def _combine_translated_partitions(self):
+        kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+        kernel_path = os.path.dirname(self.kernel_path)
+        path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path)
+        translator_file_names = f'{kernel_name}_partition_*_translator.cce'
+        triton_file = os.path.join(DATASET_PATH, self.kernel_path)
+        if not os.path.isfile(triton_file):
+            message = dedent(f'''
+                             Could not find original triton kernel file {triton_file}!
+                             ''')
+
+            return False, message
+
+        with open(triton_file, 'r') as f:
+            triton_code = f.read() 
+    
+        metadata_file = 'metadata_translator_manager.json'
+        if not os.path.isfile(os.path.join(path, metadata_file)):
+            message = dedent(f'''
+                    Could not find metadata file for partitions!
+                    Make sure to call the `partitioner` tool first, then translate each partition using `translator` agent before calling `combiner` tool!
+                    ''')
+
+            return False, message 
+        
+        with open(os.path.join(path, metadata_file), 'r') as f:
+            metadata = json.load(f)
+        
+        translated_partition_files = sorted(glob.glob(os.path.join(path, translator_file_names)))
+
+        if not translated_partition_files:
+            message = dedent(f'''
+                    Could not find any translated partition!
+                    Make sure to translate each partition using `translator` agent before calling `combiner` tool!     
+                    ''')
+
+            return False, message 
+        
+        if len(metadata) != len(translated_partition_files):
+            message = dedent(f'''
+                    The number of translated partitions does not match the total number of partitions that need to be translated!
+                    Make sure to translate all partitions using `translator` agent before calling `combiner` tool!      
+                    ''')
+
+            return False, message 
+        
+        translated_code = bytes(triton_code, "utf-8")
+        offset = 0
+        for i, (f, (k, m)) in enumerate(zip(translated_partition_files, metadata.items())):
+            startbyte = m.get('startbyte') + offset
+            endbyte = m.get('endbyte') + offset
+            with open(os.path.join(path, f), 'r') as f:
+                translated_partition_code = f.read()
+
+            pat = re.compile(
+                r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+\S+\s*\(.*?\)\s*\{',
+                re.DOTALL
+            )
+            fb = pat.search(translated_partition_code)
+
+            s, e = fb.span(0)
+            function_body = ""
+            s = e + 1
+            open_count = 1
+            close_count = 0
+            while open_count != close_count:
+                if translated_partition_code[e] == '}':
+                    close_count += 1
+                elif translated_partition_code[e] == '{':
+                    open_count += 1
+                e += 1
+            
+            # extract function body 
+            function_body = textwrap.dedent(translated_partition_code[s:e-1])    
+            before_partition = translated_code[:startbyte]
+            partition = translated_code[startbyte:endbyte]
+            partition_lines = partition.splitlines()
+            after_partition = translated_code[endbyte:]
+
+            if len(partition_lines) > 1:
+                indent = len(partition_lines[1]) - len(partition_lines[1].lstrip())
+            else:
+                indent = len(partition_lines[0]) - len(partition_lines[0].lstrip())
+
+            # Add indentation to function body code
+            prefix = " " * indent
+            function_body_indented = textwrap.indent(function_body, prefix)
+            function_body_indented_bytes = bytes(function_body_indented, "utf-8")
+            len_before_insertion = len(translated_code)
+            translated_code = before_partition + function_body_indented_bytes + after_partition
+            len_after_insertion = len(translated_code)
+            offset += len_after_insertion - len_before_insertion
+
+        return True, translated_code.decode()
+    
+    def _combine(self, agent: str):
+        if agent == "optimizer_manager":
+            status, message = self._combine_optimized_partitions()
+        elif agent == "translator_manager":
+            status, message = self._combine_translated_partitions()
+        else:
+            raise ValueError(f"Unknown agent {agent} is using combiner tool!")
+        
+        return status, message
+    
     @property
     def tool_call(self):
         @tool(name_or_callable='combiner')
-        def wrapped_tool_call(tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+        def wrapped_tool_call(runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
 
             """
-            status, message = self._combine()
+            agent = runtime.context["agent"]
+            status, message = self._combine(agent)
 
             # Must wrap message with ToolMessage when using Command
             if status:
@@ -156,6 +263,6 @@ class CombinerTool(BaseTool):
 
 if __name__ == "__main__":
       
-    combinator = CombinerTool(kernel_path='Triton_kernels/02-fused-softmax/02-fused-softmax.py', experiment='test')
-    code = combinator._combine()
+    combinator = CombinerTool(kernel_path='unknown_fused_softmax/unknown_fused_softmax_kernel.py', experiment='unknown_fused_softmax_0')
+    _, code = combinator._combine(agent='translator_manager')
     print(code)

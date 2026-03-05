@@ -6,6 +6,7 @@ from .optimizer_manager import OptimizerManager
 from .optimizer import Optimizer
 from .tester import Tester
 from .translator import Translator
+from .translator_manager import TranslatorManager
 
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     'Debugger',
     'MemoryTranslator',
     'OptimizerManager',
+    'TranslatorManager',
     'Optimizer',
     'Tester',
     'Translator'

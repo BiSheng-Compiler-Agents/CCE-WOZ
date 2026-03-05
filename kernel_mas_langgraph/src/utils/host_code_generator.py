@@ -418,9 +418,9 @@ class HostCodeGenerator:
 
 if __name__ == "__main__":
 
-    constructor = HostCodeGenerator(epsilon=1e-2)
-    host_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/TritonBench_G_v1/mul_exponent_compensator/mul_exponent_compensator.cpp'
-    kernel_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/TritonBench_G_v1/mul_exponent_compensator/mul_exponent_compensator_kernel.py'
+    constructor = HostCodeGenerator()
+    host_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/unkown_fused_softmax/unkown_fused_softmax.cpp'
+    kernel_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/unkown_fused_softmax/unkown_fused_softmax_kernel.py'
     
     cosntructed_host_code = constructor.construct(host_path, kernel_path)
     print(cosntructed_host_code)

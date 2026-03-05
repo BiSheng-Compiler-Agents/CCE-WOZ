@@ -6,7 +6,6 @@ from langchain.agents import create_agent
 from langchain_core.language_models.chat_models import BaseChatModel
 from collections.abc import Callable, Sequence
 from langchain_core.tools import BaseTool
-from langchain_core.messages import SystemMessage
 from typing import Any
 from langchain.agents.middleware.types import AgentMiddleware, StateT_co, ResponseT, AgentState
 from langgraph.typing import ContextT
@@ -14,17 +13,25 @@ from langgraph.types import Checkpointer
 from langchain.agents.structured_output import ResponseFormat
 from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
-from kernel_mas_langgraph.src.utils import AgentLogger
+from langchain.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
+from kernel_mas_langgraph.src.utils import AgentLogger, LogLevel
 from langmem import create_manage_memory_tool, create_search_memory_tool, create_prompt_optimizer
 from langmem.prompts.gradient import DEFAULT_GRADIENT_PROMPT, DEFAULT_GRADIENT_METAPROMPT 
 from langmem.prompts.metaprompt import DEFAULT_METAPROMPT
 from kernel_mas_langgraph import PROMPT_PATH, OUTPUT_PATH
 from langmem.prompts.types import AnnotatedTrajectory
-from langgraph.types import StateSnapshot
+from langgraph.types import StateSnapshot, Command
 from langchain_core.runnables.config import RunnableConfig
 from typing import * 
 import os
 import yaml
+from langchain.agents.middleware.human_in_the_loop import ApproveDecision, EditDecision, RejectDecision
+from langgraph.types import Command, Interrupt
+import tempfile
+import subprocess
+import time
+
+Decision = ApproveDecision | EditDecision | RejectDecision
 
 class BaseAgent(ABC):
     def __init__(self,
@@ -71,6 +78,7 @@ class BaseAgent(ABC):
         self.time_limit = kwargs.get("time_limit", None)
         self.terminate_when_failed = kwargs.get("terminate_when_failed", False)
         self.prompt_optimizer_config = kwargs.get("prompt_optimizer", None)
+        self.hitl_cooldown_time = kwargs.get("hitl_cooldown_time", None)
 
         assert not (checkpointer is False and self.prompt_optimizer_config is not None), \
         "checkpointer cannot be False for prompt optimization!"     
@@ -168,6 +176,9 @@ class BaseAgent(ABC):
 
     def _get_trajectories(self, states: List[StateSnapshot], feedback: dict[str, str | int | bool] | str | None) -> Union[Sequence[AnnotatedTrajectory], str]:
         # Get the latest state 
+        if not states:
+            return None
+        
         last_state = states[0]
 
         # Get messages list 
@@ -180,6 +191,172 @@ class BaseAgent(ABC):
         trajectory = AnnotatedTrajectory(messages=messages, feedback=feedback) 
 
         return trajectory
+    
+    def _handle_interrupts(self, interrupt: Interrupt):
+        def edit_in_editor(initial_text: str = '') -> str:
+            editor = os.environ.get("EDITOR", "nano")
+
+            with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tf:
+                tf.write(initial_text.encode())
+                tf.flush()
+                path = tf.name
+
+            subprocess.call([editor, path])
+
+            with open(path, "r") as f:
+                edited = f.read()
+
+            os.remove(path)
+
+            return edited
+        
+        action_requests = interrupt[0].value['action_requests']
+        review_configs = interrupt[0].value['review_configs']
+        modified_requests = []
+        print("Asking for human decision...")
+        time_diff = int((time.time() - self.interrupt_start_time) / 60)
+        prompt_start_time = time.time()
+        reset_interrupt_time = False
+        for request, review_config in zip(action_requests, review_configs):
+            action_name = review_config.get("action_name") 
+            allowed_decisions = review_config.get("allowed_decisions") 
+            if self.hitl_cooldown_time and time_diff < self.hitl_cooldown_time:
+                modified_request = ApproveDecision(type='approve')
+            else:
+                reset_interrupt_time = True
+                while True:
+                    prompt = "Available decisions:\n"
+                    prompt += '\n'.join([f"{d} [{i}]" for i, d in enumerate(allowed_decisions)])
+                    prompt += "\nEnter your decision [0]: "
+                    decision_idx = input(prompt).strip()
+                    if decision_idx:
+                        decision_idx = int(decision_idx)
+                    else:
+                        decision_idx = 0
+                    if 0 <= decision_idx < len(allowed_decisions):
+                        break 
+                decision = allowed_decisions[decision_idx]
+                if decision == "approve":
+                    modified_request = ApproveDecision(type='approve')
+                elif decision == "edit":
+                    args = request['args']
+                    args_keys = list(args.keys())
+                    while True:
+                        prompt = "Available arguments:\n"
+                        prompt += '\n'.join([f"{a} [{i}]" for i, a in enumerate(args_keys)])
+                        prompt += "\nEnter the argument which you want to modify [0]: "
+                        arg_idx = input(prompt).strip()
+                        if arg_idx:
+                            arg_idx = int(arg_idx)
+                        else:
+                            arg_idx = 0
+                        if 0 <= arg_idx < len(args_keys):
+                            break 
+                    arg_key = args_keys[arg_idx]
+                    value = edit_in_editor(args[arg_key])
+                    if value:
+                        args.update({arg_key: value})
+                    modified_request = EditDecision(type='edit', edited_action=request)
+                elif decision == "reject":
+                    message = edit_in_editor()
+                    modified_request = RejectDecision(type='reject', message=message)
+            modified_requests.append(modified_request)
+
+        # This does not include the time it takes for human to give the feedback.
+        if reset_interrupt_time:
+            self.interrupt_start_time = time.time()
+        time_spent_in_hitl = time.time() - prompt_start_time
+        
+        print("Asking for human decision finished!")
+
+        return modified_requests, time_spent_in_hitl
+    
+    def _reset_state(self, thread_id: str):
+        self.checkpointer.delete_thread(thread_id=thread_id)
+    
+    def stream_agent(self, config: RunnableConfig, user_prompt: str, context: Dict[str, Any]) -> Dict[str, Any]:
+        self.logger.log_task(user_prompt, self.agent.name)
+        interrupted = False 
+        for namespace, step in self.agent.stream(  
+                {"messages": {"role": "user", "content": user_prompt}},
+                config,
+                context=context,
+                subgraphs=True,
+                stream_mode="updates"
+                ):
+                for node_name, update in step.items():
+                    if update:
+                        if node_name in ['Trimming.before_model']:
+                            continue
+                        if node_name == "__interrupt__":
+                            interrupted = True
+                            continue
+                        for message in update.get("messages", []):
+                            if isinstance(message, AIMessage):
+                                usage_metadata = message.usage_metadata
+                                self.logger.log_ai_messages(
+                                    message.pretty_repr(),
+                                    usage_metadata,
+                                    level=LogLevel.INFO,
+                                )
+                            elif isinstance(message, ToolMessage):
+                                self.logger.log_tool_messages(
+                                    message.pretty_repr(),
+                                    level=LogLevel.INFO,
+                                )
+                            elif isinstance(message, HumanMessage):
+                                self.logger.log_human_messages(
+                                    message.pretty_repr(),
+                                    level=LogLevel.INFO,
+                                )
+                            else:
+                                pass
+
+        self.interrupt_start_time = time.time()
+        while interrupted:
+            agent_run_start_time = list(self.agent.get_state_history(config))[0].values.get('start_time', None) 
+            if not agent_run_start_time:
+                raise ValueError("Agent run start time is empty!")
+            decisions, time_spent_in_hitl = self._handle_interrupts(update)
+            for namespace, step in self.agent.stream(
+                Command(update={'start_time': agent_run_start_time + time_spent_in_hitl}, resume={"decisions": decisions}),
+                config,
+                context=context,
+                subgraphs=True,
+                stream_mode="updates"
+                ):
+                for node_name, update in step.items():
+                    if not update and node_name in ['check_agent_output.after_agent']:
+                        interrupted = False
+                    if update:
+                        if node_name in ['Trimming.before_model']:
+                            continue
+                        if node_name == "__interrupt__":
+                            continue
+                        for message in update.get("messages", []):
+                            if isinstance(message, AIMessage):
+                                usage_metadata = message.usage_metadata
+                                self.logger.log_ai_messages(
+                                    message.pretty_repr(),
+                                    usage_metadata,
+                                    level=LogLevel.INFO,
+                                )
+                            elif isinstance(message, ToolMessage):
+                                self.logger.log_tool_messages(
+                                    message.pretty_repr(),
+                                    level=LogLevel.INFO,
+                                )
+                            elif isinstance(message, HumanMessage):
+                                self.logger.log_human_messages(
+                                    message.pretty_repr(),
+                                    level=LogLevel.INFO,
+                                )
+                            else:
+                                pass
+
+        result = list(self.agent.get_state_history(config))[0].values
+
+        return result
         
     @property
     @abstractmethod

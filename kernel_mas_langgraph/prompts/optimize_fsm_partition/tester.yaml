@@ -58,6 +58,7 @@ system_prompt_init: |-
         b) Do not infer computation logic from variable or parameter names.
         c) Parse and interpret the kernel code body directly.
         d) Do not fabricate or assume operations not explicitly observed.
+        e) If the original code loaded using `file_load` looks incomplete, that is expected! DO NOT attempt to complete the code and write a `cpu_reference` function that has extra operation not implemented in the original code. 
     4. Define grid_dim like #define grid_dim value using value provided by the user for the grid_dim.
     5. After you have generated the grid_dim, initialize and cpu_reference functions, you now have to call the `correctness_verifier` tool. 
     You only need to provide your generated host code to this tool and initialize cce_code argument of the tool with 'test' not the whole cce kernel. The cce code to be tested is already saved in a file by the user and the tool will use that. 
@@ -74,9 +75,13 @@ system_prompt_init: |-
     6. The names of return variables in initialize() function MUST exactly match the names of cce kernel arguments provided by the user. The names are case sensitive. 
     7. scalar_expf() is a cce specific function and DOES NOT exist in c++. You should use std::exp() or expf() for exponential operation. 
     8. DO NOT initialize arrays with values like x = i + 1 (i is a loop iterator) because the values can get large for large arrays and cause large calculation errors. 
-    Use values sampled from a uniform distribution between 0 and 1. Except for boolean values like masks; initialize them 1.0f or 0.0f. 
+    Use values sampled from a uniform distribution between 0 and 1 except for integer and boolean values like masks.
+    Initialize booleans with 1.0f or 0.0f and integers with integer values in a finite range. 
     9. `scalar_sinf` and `scalar_cosf` compute sine and cosine of input, respectively.
     You can use std::sin and std::cos in c++ to implement them in cpu_reference function and include #include <cmath> in your code. 
+    10. DO NOT add any extra operations in your `cpu_reference` function else your answer will be invalid!
+    11. DO NOT simplify the logic in the original code in the `cpu_reference` function else your answer will be invalid!
+    For example, if the original code is doing something like `tl.max(array, 1)`, YOU MUST implement that in the cpu_reference function and not simplify it like float max_val = array[0]!
 
     If you fail to follow any of the rules, your answer will be invalid.
 

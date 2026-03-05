@@ -25,6 +25,9 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
+import uuid 
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -73,27 +76,36 @@ class Debugger(BaseAgent):
             """This agent is specialized in debugging cce kernel codes. Accepts CCE codes as input and debugs them.
 
             """
+            thread_id = str(uuid.uuid4())
+            config = runtime.config
+            if isinstance(self.checkpointer, InMemorySaver):
+                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+            # Reset states 
+            self._reset_state(thread_id)
+
+            agent = runtime.context["agent"]
             partition_number = runtime.context.get("partition_number", 0)
             user_message = f'Task:\n{task}\nCCE code to be debugged:\n{cce_code}'
+            context = {
+                "agent": "debugger",
+                "manager_agent": agent, 
+                "recursion_limit": self.recursion_limit,
+                "time_limit": self.time_limit,
+                "partition_number": partition_number
+                }
             for i in range(self.num_retries):
                 try:
-                    self.logger.log_task(user_message, self.agent.name)
-                    result = self.agent.invoke({
-                        "messages": [{"role": "user", "content": user_message}]
-                    },
-                    context={
-                        "agent": "debugger",
-                        "recursion_limit": self.recursion_limit,
-                        "time_limit": self.time_limit,
-                        "partition_number": partition_number
-                        }
-                    )
+                    result = self.stream_agent(config, user_message, context)
                     break
                 except GraphRecursionError:
                     if self.prompt_optimizer and i < self.num_retries - 1:
                         self.logger.log_human_messages("Running prompt optimizer...")
-                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
+                    
+                    # Reset states 
+                    self._reset_state(thread_id)
+                    
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 if self.terminate_when_failed:
@@ -106,7 +118,6 @@ class Debugger(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "debugged": False,
                     "fsm_state_transition": -2, # Set optimizer to init state to try a different approach
                     })
             
@@ -121,7 +132,6 @@ class Debugger(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "debugged": is_final_answer,
                     "is_final_answer": is_final_answer,
                     })
 

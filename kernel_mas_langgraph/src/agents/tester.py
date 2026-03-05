@@ -30,6 +30,9 @@ import shutil
 import re
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
+from langchain_core.runnables import RunnableConfig
+import uuid
+from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -83,12 +86,19 @@ class Tester(BaseAgent):
             """This agent is specialized in testing cce kernels. Accepts CCE codes as input and tests them.
 
             """
+            thread_id = str(uuid.uuid4())
+            config = runtime.config
+            if isinstance(self.checkpointer, InMemorySaver):
+                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+            # Reset states 
+            self._reset_state(thread_id)
+
             partition_number = runtime.context.get("partition_number", 0)
             agent = runtime.context["agent"]
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            host_file_name = f'{kernel_name}_partition_{partition_number}_host.cpp'
+            host_file_name = f'{kernel_name}_partition_{partition_number}_{agent}_host.cpp'
             host_file = os.path.join(output_dir, host_file_name)
 
             match = re.search(r"__VEC_SCOPE__", cce_code)
@@ -99,6 +109,9 @@ class Tester(BaseAgent):
             # check if debugger's cce code is correct and skip tester. Should not be a simplified kernel. 
             if agent == "debugger" and not simplified:
                 # write cce kernel into a temp directory
+                manager_agent = runtime.context["manager_agent"]
+                host_file_name = f'{kernel_name}_partition_{partition_number}_{manager_agent}_host.cpp'
+                host_file = os.path.join(output_dir, host_file_name)
                 temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
                 test_file = os.path.join(temp_path, f'{kernel_name}.cce') # MUST be kernel_name.cce!
                 with open(test_file, 'w') as f:
@@ -128,7 +141,6 @@ class Tester(BaseAgent):
                                 tool_call_id=tool_call_id
                                 )
                             ],
-                        "tested": True,
                         "is_final_answer": True, 
                         })
                 
@@ -137,28 +149,25 @@ class Tester(BaseAgent):
             test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
             with open(test_file, 'w') as f:
                 f.write(cce_code)
-
             user_message = f'Task:\n{task}\nCCE code to be tested:\n{cce_code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
+            context={
+                "agent": "tester",
+                "partition_number": partition_number,
+                "recursion_limit": self.recursion_limit,
+                "time_limit": self.time_limit,
+                "test_file": test_file
+                }
             for i in range(self.num_retries):
                 try:
-                    self.logger.log_task(user_message, self.agent.name)
-                    result = self.agent.invoke({
-                        "messages": [{"role": "user", "content": user_message}]
-                    },
-                    context={
-                        "agent": "tester",
-                        "partition_number": partition_number,
-                        "recursion_limit": self.recursion_limit,
-                        "time_limit": self.time_limit,
-                        "test_file": test_file
-                        }
-                    )
+                    result = self.stream_agent(config, user_message, context)
                     break
                 except GraphRecursionError:
                     if self.prompt_optimizer and i < self.num_retries - 1:
                         self.logger.log_human_messages("Running prompt optimizer...")
-                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
+                    # Reset states 
+                    self._reset_state(thread_id)
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 # cleanup
@@ -173,7 +182,6 @@ class Tester(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "tested": False,
                     "fsm_state_transition": 0,
                     })
 
@@ -185,13 +193,13 @@ class Tester(BaseAgent):
             test_correct = result.get("correct", False)
             
             # Save host code in optimizer's Testing state
-            if agent == "optimizer":
+            if agent in ["optimizer", "translator"]:
                 host_code = result.get("host_code", None)
                 with open(host_file, 'w') as f:
                     f.write(host_code)
 
-            if test_correct and agent == "optimizer":
-                self.logger.log_final_answer(f"Optimizer code is correct:\n{cce_code}", self.agent.name)
+            if test_correct and agent in ["optimizer", "translator"]:
+                self.logger.log_final_answer(f"{agent} code is correct:\n{cce_code}", self.agent.name)
                 return Command(update={
                     "messages": [
                         ToolMessage(
@@ -199,7 +207,6 @@ class Tester(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "tested": True,
                     "is_final_answer": True, 
                     })
 
@@ -211,8 +218,7 @@ class Tester(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "tested": is_final_answer,
-                    "fsm_state_transition": 1 if is_final_answer and agent == "optimizer" else 0, 
+                    "fsm_state_transition": 1 if is_final_answer and agent in ["optimizer", "translator"] else 0, 
                     })
         
         return wrapped_agent_call

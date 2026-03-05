@@ -4,6 +4,5 @@ from typing import Annotated
 
 
 class OptimizerManagerFSM(AgentState):
-    optimized: Annotated[bool | None, PrivateStateAttr]
     partition_number: Annotated[int | None, PrivateStateAttr]
     is_final_answer: Annotated[bool | None, OmitFromInput]

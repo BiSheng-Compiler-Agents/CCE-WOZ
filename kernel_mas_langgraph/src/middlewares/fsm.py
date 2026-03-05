@@ -14,6 +14,8 @@ class FSMState(AgentState):
     fsm_state_steps: Annotated[int | None, PrivateStateAttr]
 
 class FSMStateTypes(Enum):
+    TRITON_INIT = auto()
+    CCE_INIT = auto()
     INIT = auto()
     COMPILED = auto()
     TESTED = auto()
@@ -26,8 +28,11 @@ class FSMStateTypes(Enum):
 FSMCONFIG = {
     "manager": {
         "transitions": {
-            FSMStateTypes.INIT: {
-                0: FSMStateTypes.INIT,
+            FSMStateTypes.CCE_INIT: {
+                0: FSMStateTypes.CCE_INIT,
+            },
+            FSMStateTypes.TRITON_INIT: {
+                0: FSMStateTypes.TRITON_INIT,
                 1: FSMStateTypes.TRANSLATED,
             },
             FSMStateTypes.TRANSLATED: {
@@ -39,9 +44,56 @@ FSMCONFIG = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['translator', 'optimizer_manager'],
+            FSMStateTypes.CCE_INIT: ['optimizer_manager', 'optimizer'],
+            FSMStateTypes.TRITON_INIT: ['translator_manager', 'translator'],
             FSMStateTypes.TRANSLATED: ['memory_translator'],
-            FSMStateTypes.MEMORY_TRANSLATED: ['optimizer_manager']
+            FSMStateTypes.MEMORY_TRANSLATED: ['optimizer_manager', 'optimizer']
+        }
+    },
+    "translator_manager": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.PARTITIONED
+            },
+            FSMStateTypes.PARTITIONED: {
+                0: FSMStateTypes.PARTITIONED,
+                1: FSMStateTypes.TRANSLATED
+            },
+            FSMStateTypes.TRANSLATED: {
+                0: FSMStateTypes.TRANSLATED,
+                1: FSMStateTypes.COMBINED
+            },
+            FSMStateTypes.COMBINED: {
+                0: FSMStateTypes.COMBINED,
+            }
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['partitioner'],
+            FSMStateTypes.PARTITIONED: ['translator'],
+            FSMStateTypes.TRANSLATED: ['combiner'],
+            FSMStateTypes.COMBINED: ['final_answer']
+        }
+    },
+    "translator": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.COMPILED,
+            },
+            FSMStateTypes.COMPILED: {
+                0: FSMStateTypes.COMPILED,
+                1: FSMStateTypes.TESTED,
+                -1: FSMStateTypes.INIT
+            },
+            FSMStateTypes.TESTED: {
+                0: FSMStateTypes.TESTED,
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['syntax_verifier', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load'],
+            FSMStateTypes.COMPILED: ['tester'],
+            FSMStateTypes.TESTED: ['final_answer', 'example_retriever', 'triton_language_search', 'instruction_retriever', 'file_load']
         }
     },
     "optimizer_manager": {
@@ -113,10 +165,19 @@ class FSM(AgentMiddleware):
     def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any]:
         """Update states of agents before sending model requests"""
 
-        fsm_state = state.get("fsm_state", FSMStateTypes.INIT)
+        agent = runtime.context["agent"]
+        default_val = FSMStateTypes.INIT
+        if agent == "manager":
+            input_type = runtime.context["input_type"]
+            if input_type == '.py':
+                default_val = FSMStateTypes.TRITON_INIT
+            elif input_type == '.cce':
+                default_val = FSMStateTypes.CCE_INIT
+            else:
+                raise ValueError(f"Unknown value for input kernel file extenstion: {input_type}!")
+        fsm_state = state.get("fsm_state", default_val)
         fsm_state_transition = state.get("fsm_state_transition", 0)
         fsm_state_steps = state.get("fsm_state_steps", -1)
-        agent = runtime.context["agent"]
 
         agent_fsm_config = FSMCONFIG.get(agent, None)
         if agent_fsm_config:

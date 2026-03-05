@@ -138,7 +138,7 @@ def check_config(config: Dict) -> None:
     logger.info("Conent of config file:")
     logger.info(json.dumps(config, indent=4))
 
-def read_kernel(kernel_path: str) -> str:
+def read_kernel(kernel_path: str) -> Tuple[str, str]:
     """
     Reads Triton kernel file and checks for validity of the specified path
     """
@@ -152,4 +152,4 @@ def read_kernel(kernel_path: str) -> str:
     else:
         raise Exception(f"Could not find the specified kernel file in {complete_path}.")
     
-    return kernel_code
+    return kernel_code, ext

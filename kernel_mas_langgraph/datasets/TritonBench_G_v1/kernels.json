@@ -5,6 +5,12 @@
         "TritonBench_G_v1/cosine_compute/cosine_compute_kernel.py"
     ],
     "difficulty_2": [
+        "TritonBench_G_v1/dequantize_rowwise/dequantize_rowwise_kernel.py",
+        "TritonBench_G_v1/kldiv_compute/kldiv_compute_kernel.py",
+        "TritonBench_G_v1/int8_quantization_q/int8_quantization_q_kernel.py",
+        "TritonBench_G_v1/int8_quantization_k/int8_quantization_k_kernel.py",
+        "TritonBench_G_v1/softmax_triton1/softmax_triton1_kernel.py",
+        "TritonBench_G_v1/dropout_triton/dropout_triton_kernel.py",
         "TritonBench_G_v1/masked_add_cuda/masked_add_cuda_kernel.py",
         "TritonBench_G_v1/matmul_kernel/matmul_kernel_kernel.py"
     ],

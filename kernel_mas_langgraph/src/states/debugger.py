@@ -7,6 +7,4 @@ from typing import Annotated
 
 class DebuggerFSM(AgentState):
     is_final_answer: Annotated[bool | None, OmitFromInput]
-    debugged: Annotated[bool | None, PrivateStateAttr]
-    tested: Annotated[bool | None, PrivateStateAttr]
 

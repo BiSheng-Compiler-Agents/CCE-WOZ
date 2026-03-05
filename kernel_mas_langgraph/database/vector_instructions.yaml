@@ -675,3 +675,29 @@ vcmp: |-
     ```
     vcmp_ne(dst, src1, src2, pred_all); // compares src1 to src2 element-wise (ne checks if the elements are not equal) and writes the result to dst for active lanes indicated by pred_all mask
     ```
+
+# Direct assignment to UB is done in scalar unit so no sync is needed. 
+# For vec_scope operations in scalar, PIPE_V to PIPE_S must be used after vec scope
+# for copy_gm_to_ubuf kind of assignements to ubuf, PIPE_MTE2 to PIPE_V must be used before vec_scope and PIPE_V to PIPE_MTE3 after vec scope
+# typedef enum {
+
+#   PIPE_S = 0,  // Scalar Pipe
+#   PIPE_V,      // Vector Pipe, including{VectorOP write UB,  L0C->UB write}
+#   PIPE_M,      // Matrix Pipe, including{}
+#   PIPE_MTE1,   // L1->L0{A,B}
+#   PIPE_MTE2,   // OUT ->{L1, L0{A,B}, UB}
+#   PIPE_MTE3,   // UB ->{OUT,L1}
+#   PIPE_ALL,
+# #if __CCE_AICORE__ >= 200  // Available for V200 and V210
+#   PIPE_MTE4 = 7,   // MOV_UB_TO_OUT
+#   PIPE_MTE5 = 8,   // MOV_OUT_TO_UB
+# #if (!defined __DAV_M200_VEC__) && (((!defined __DAV_L210__) && (!defined __DAV_T210__)) && (!defined __DAV_M210_VEC__))
+#   PIPE_V2 = 9,     // Lower priority vector pipe,
+#                // includes data move between L0C and UB
+# #endif
+# #if __CCE_AICORE__ >= 210 // fixpipe Only available for V210 and V220
+#   PIPE_FIX = 10,     // {L0C} ->{L1,UB,L1UB}
+# #endif
+# #endif
+
+# } pipe_t;

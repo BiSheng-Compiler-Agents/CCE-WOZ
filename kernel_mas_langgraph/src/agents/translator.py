@@ -29,6 +29,11 @@ from kernel_mas_langgraph import OUTPUT_PATH
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langgraph.types import RetryPolicy
+from langgraph.types import interrupt
+import json
+from langchain_core.runnables import RunnableConfig
+import uuid
+from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
@@ -69,7 +74,9 @@ class Translator(BaseAgent):
             cache=cache,
             **kwargs
             )
-           
+        
+        self.partition = kwargs.get('partition', False)
+
     @property
     def agent_call(self):
         @tool(name_or_callable="translator", args_schema=ArgsSchema)
@@ -77,37 +84,54 @@ class Translator(BaseAgent):
             """This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations.
 
             """
+            thread_id = str(uuid.uuid4())
+            config = runtime.config
+            if isinstance(self.checkpointer, InMemorySaver):
+                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+            # Reset states 
+            self._reset_state(thread_id)
+
+            total_partitions = 0
+            if self.partition:
+                kernel_path = os.path.dirname(self.kernel_path)
+                metadata_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, 'metadata_translator_manager.json')
+                with open(metadata_path, 'r') as f:
+                    metadata = json.load(f)
+                total_partitions = len(metadata)
+
+            partition_number = runtime.state.get("partition_number", 0)
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            file_name = f'{kernel_name}_translator.cce'
+            file_name = f'{kernel_name}_partition_{partition_number}_translator.cce' \
+            if self.partition else \
+                f'{kernel_name}_translator.cce'
             cce_file = os.path.join(output_dir, file_name)
-
             user_message = f'Task:\n{task}\nTriton code:\n{triton_code}'
-
+            context = {
+                "agent": "translator",
+                "recursion_limit": self.recursion_limit,
+                "time_limit": self.time_limit,
+                "partition_number": partition_number
+                }
             for i in range(self.num_retries):
                 try:
-                    self.logger.log_task(user_message, self.agent.name)
-                    result = self.agent.invoke({
-                        "messages": [{"role": "user", "content": user_message}],
-                    },
-                    context={
-                        "agent": "translator",
-                        "recursion_limit": self.recursion_limit,
-                        "time_limit": self.time_limit,
-                        }
-                    )
+                    result = self.stream_agent(config, user_message, context)
                     break
                 except GraphRecursionError:
                     # Checkpointer must be set, otherwise there will be no state!
                     if self.prompt_optimizer and i < self.num_retries - 1:
                         self.logger.log_human_messages("Running prompt optimizer...")
-                        self._optimize_prompt(config=runtime.config, iteration=i, key='init')
+                        self._optimize_prompt(config=config, iteration=i, key='init')
                         self.logger.log_human_messages("Running prompt optimizer successfully completed!")
+
+                    # Reset states 
+                    self._reset_state(thread_id)
+
                     self.logger.log_error("Reached max recursion limit. Trying again...")
             else:
                 if self.terminate_when_failed:
-                    raise TaskFailedError(f"Translator agent failed its task after {self.num_retries} retries!")
+                    raise TaskFailedError(f"Translator agent failed its task in partition {partition_number} after {self.num_retries} retries!")
 
                 return Command(update={
                     "messages": [
@@ -116,7 +140,6 @@ class Translator(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "translated": False,
                     "fsm_state_transition": 0, 
                     })
 
@@ -127,6 +150,7 @@ class Translator(BaseAgent):
             if is_final_answer:
                 with open(cce_file, 'w') as f:
                     f.write(final_answer)
+                partition_number += 1
             
             return Command(update={
                     "messages": [
@@ -135,8 +159,8 @@ class Translator(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "translated": is_final_answer,
-                    "fsm_state_transition": 1 if is_final_answer else 0
+                    "partition_number": partition_number,
+                    "fsm_state_transition": 1 if (partition_number == total_partitions and self.partition) or (not self.partition and is_final_answer) else 0
                     })
 
         return wrapped_agent_call

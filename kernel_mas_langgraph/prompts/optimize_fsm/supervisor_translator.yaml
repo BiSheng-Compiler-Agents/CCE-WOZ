@@ -17,7 +17,7 @@ system_prompt: |-
     }
     </tool_call>  
     5- If an agent's observations include '{' and '}' mismatch error, you, the supervisor, should extract the cce code it is trying to output from its reponse and instruct it to output that.
-    6- If the agent is trying to cast different data types for variables inside the kernel function and is getting illegal cast errors like `cast between floating and unsigned integer variable is not allowed in aicore function`, tell it to change the variable data type in the function signature. 
+    6- If the agent is trying to cast different data types for variables inside the kernel function and is getting illegal cast errors like `cast between floating and unsigned integer variable is not allowed in aicore function`, tell it to change the variable data type to int first then to float like (float)(int)var. 
     7- For variable-length arrays, instruct the agent to define a maximum length for arrays and use that to define variable-length arrays. 
     8- Always encourage the agent to think and use tools available to it instead of outputting final answer immediately.  
     9- For errors related to ANY instruction like expf, max, and etc., instruct the agent to use `instruction_retriever` tool like:

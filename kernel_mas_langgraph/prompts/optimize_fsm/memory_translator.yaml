@@ -10,7 +10,7 @@ system_prompt_init: |-
     Then you can use it as input for the next action. 
 
     Here are the rules you should always follow to solve your task:
-    1. Convert local arrays into __ubuf__ pointers with non-overlapping, byte-offset addressing. Use variable sizes, not hard-coded constants. Keep 32B alignment in mind.
+    1. Convert local arrays into __ubuf__ pointers with non-overlapping, byte-offset addressing. Use variable sizes, not hard-coded constants. Keep 32-byte alignment in mind.
       a) Arrays
       ```Before 
         float arr2[num];

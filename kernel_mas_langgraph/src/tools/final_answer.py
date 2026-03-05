@@ -38,7 +38,7 @@ class FinalAnswerTool(BaseTool):
         self.gpp_flags = gpp_flags
         self.check_correctness = check_correctness
 
-    def _verify(self, final_answer: str, partition_number: int, agent: str) -> str:
+    def _verify(self, final_answer: str, partition_number: int, agent: str, manager_agent: str = None) -> str:
         logger.info("Checking compilation and correctness of final answer...")
 
         kernel_name = os.path.basename(self.kernel_path).split('.')[0]
@@ -51,14 +51,16 @@ class FinalAnswerTool(BaseTool):
 
         # Copy host code and golden data for the kernel into the temp directory 
         if self.partition:
-            host_file_output = os.path.join(output_dir, f'{kernel_name}_partition_{partition_number}_host.cpp')
+            if agent in ["translator", "optimizer"]:
+                host_file_output = os.path.join(output_dir, f'{kernel_name}_partition_{partition_number}_{agent}_host.cpp')
+            else:
+                host_file_output = os.path.join(output_dir, f'{kernel_name}_partition_{partition_number}_{manager_agent}_host.cpp')
             if not os.path.exists(host_file_output):
-                message = dedent('''
-                Host code for correctness checking could not be found!
-                Please call the 'debugger' agent before calling the 'final_answer' tool.
+                message = dedent(f'''
+                Host code {host_file_output} for correctness checking could not be found!
                 ''').strip()
                 shutil.rmtree(temp_path)
-                return False, message
+                raise Exception(message)
             shutil.copy(host_file_output, temp_path)
         else:
             shutil.copytree(os.path.join(DATASET_PATH, kernel_dir), temp_path, dirs_exist_ok=True)
@@ -90,7 +92,7 @@ class FinalAnswerTool(BaseTool):
         # clean up temp directory
         shutil.rmtree(temp_path)
 
-        if agent in ["optimizer", "optimizer_manager", "debugger"]: 
+        if (agent in ["optimizer", "optimizer_manager"]) or (agent == "debugger" and manager_agent == "optimizer"): 
             match = re.search(r"__VEC_SCOPE__", final_answer)
             if not match:
                 message = dedent('''
@@ -149,7 +151,8 @@ class FinalAnswerTool(BaseTool):
             """
             partition_number = runtime.context.get("partition_number", 0)
             agent = runtime.context["agent"]
-            state, message = self._verify(answer, partition_number, agent)
+            manager_agent = runtime.context.get("manager_agent", None)
+            state, message = self._verify(answer, partition_number, agent, manager_agent)
             if state:
                 return Command(update={
                     "messages": [
