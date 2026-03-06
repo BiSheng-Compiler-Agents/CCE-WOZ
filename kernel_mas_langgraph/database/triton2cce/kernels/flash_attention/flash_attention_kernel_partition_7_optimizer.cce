@@ -1,0 +1,74 @@
+#define VL_t (256/sizeof(float))
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_8(__gm__ float* m_i, __gm__ float* lse_i, __gm__ float* m_ij, __gm__ float* l_ij ,uint64_t BLOCK_M) {
+    // Process 16 elements as in the original fragment
+    __ubuf__ float* m_i_ubuf = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* lse_i_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * sizeof(float));
+    __ubuf__ float* m_ij_ubuf = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float));
+    __ubuf__ float* l_ij_ubuf = (__ubuf__ float*)get_imm(3 * BLOCK_M * sizeof(float));
+
+    // Copy data from global memory to unified buffer
+    copy_gm_to_ubuf(m_i_ubuf, m_i, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(lse_i_ubuf, lse_i, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(m_ij_ubuf, m_ij, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(l_ij_ubuf, l_ij, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    __VEC_SCOPE__ {
+        uint16_t inner_loopcount = (BLOCK_M + VL_T - 1) / VL_T;
+        for (uint16_t i = 0; i < inner_loopcount; ++i) {
+            uint32_t offset = i * VL_T;
+            uint32_t elements_to_process = min(VL_T, BLOCK_M - offset);
+            vector_bool pred = (elements_to_process == VL_T) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+                
+            // Load data into vectors
+            vector_f32 vreg_m_ij;
+            vector_f32 vreg_lse_i;
+            vector_f32 vreg_l_ij;
+
+            // Process 16 elements using vector operations
+            vlds(vreg_m_ij, m_ij, offset, NORM);
+            vlds(vreg_lse_i, lse_i, offset, NORM);
+            vlds(vreg_l_ij, l_ij, offset, NORM);
+
+            // Perform: m_i[i] = m_ij[i] (simple copy)
+            vsts(vreg_m_ij, m_i, offset, NORM_B32, pred);
+
+            // Perform: lse_i[i] = m_ij[i] + scalar_logf(scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i])
+            // Step 1: lse_i[i] - m_ij[i]
+            vector_f32 vreg_diff;
+            vsub(vreg_diff, vreg_lse_i, vreg_m_ij, pred, MODE_ZEROING);
+
+            // Step 2: scalar_expf(lse_i[i] - m_ij[i]) 
+            vector_f32 vreg_exp;
+            vexp(vreg_exp, vreg_diff, pred, MODE_ZEROING);
+
+            // Step 3: scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i]
+            vector_f32 vreg_sum;
+            vadd(vreg_sum, vreg_exp, vreg_l_ij, pred, MODE_ZEROING);
+
+            // Step 4: scalar_logf(scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i])
+            vector_f32 vreg_log;
+            vln(vreg_log, vreg_sum, pred, MODE_ZEROING);
+
+            // Step 5: m_ij[i] + scalar_logf(scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i])
+            vector_f32 vreg_result;
+            vadd(vreg_result, vreg_m_ij, vreg_log, pred, MODE_ZEROING);
+
+            // Store the result back to lse_i_ubuf
+            vsts(vreg_result, lse_i, offset, NORM_B32, pred);
+        }
+    }
+
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+
+    // Copy results back to global memory
+    copy_ubuf_to_gm(lse_i, lse_i_ubuf, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_ubuf_to_gm(m_i, m_i_ubuf, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+}

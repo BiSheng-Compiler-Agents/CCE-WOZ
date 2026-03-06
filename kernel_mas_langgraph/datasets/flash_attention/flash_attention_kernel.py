@@ -1,3 +1,7 @@
+import triton
+import triton.language as tl
+
+@triton.jit
 def flash_attention_fwd_kernel(
     Q, K, V, Out,
     stride_qb, stride_qh, stride_qm,
@@ -7,38 +11,27 @@ def flash_attention_fwd_kernel(
     nheads,
     seqlen_k,
     softmax_scale,
-    BLOCK_HEADDIM: tl.constexpr, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr,
-):
+    BLOCK_HEADDIM: tl.constexpr, BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr):
     start_m = tl.program_id(0)
     off_hb = tl.program_id(1)
 
     off_b = off_hb // nheads
     off_h = off_hb % nheads
-    # start_m = 0, off_b = 0, off_h = 0,given only 1 seq, 1 head and BLOCK == D_head == 16
-
     offs_m = start_m*BLOCK_M + tl.arange(0, BLOCK_M)
-    #offs_m: [0, 15], one block for Q
-
     offs_n = tl.arange(0, BLOCK_N)
-    #offs_n: [0, 15], one block for K
-
     offs_d = tl.arange(0, BLOCK_HEADDIM)
-    #offs_d: [0, 15]
 
     # initialize pointers to Q, K, and V
     q_ptrs = (
         Q + off_b*stride_qb + off_h*stride_qh + offs_m[:, None]*stride_qm + offs_d[None, :]
     )
-    # q_ptrs: (16, 16)
     k_ptrs = (
         K + off_b*stride_kb + off_h*stride_kh + offs_n[:, None]*stride_kn + offs_d[None, :]
     )
-    # k_ptrs: (16, 16)
 
     v_ptrs = (
         V + off_b*stride_vb + off_h*stride_vh + offs_n[:, None]*stride_vn + offs_d[None, :]
     )
-    # v_ptrs: (16, 16)
 
     # initialize pointer to m and l
     lse_i = tl.zeros([BLOCK_M], dtype=tl.float32) - float("inf")
@@ -97,3 +90,28 @@ def flash_attention_fwd_kernel(
         + (offs_m[:, None] * stride_om + offs_d[None, :])
     )
     tl.store(out_ptrs, acc_o)
+
+
+def run_kernel(Q, K, V, Out,
+               stride_qb, stride_qh, stride_qm,
+               stride_kb, stride_kh, stride_kn,
+               stride_vb, stride_vh, stride_vn,
+               stride_ob, stride_oh, stride_om,
+               nheads,
+               seqlen_k,
+               softmax_scale,
+               BLOCK_HEADDIM, BLOCK_M, BLOCK_N):
+     
+    _, _, seqlen_k, _ = K.shape
+    batch, nheads, seqlen_q, d = Q.shape
+    grid = lambda META: (triton.cdiv(seqlen_q, META["BLOCK_M"]), batch*nheads)
+    print("Grid dim:", triton.cdiv(seqlen_q, BLOCK_M)*batch*nheads)
+    flash_attention_fwd_kernel[grid](Q, K, V, Out,
+                                stride_qb, stride_qh, stride_qm,
+                                stride_kb, stride_kh, stride_kn,
+                                stride_vb, stride_vh, stride_vn,
+                                stride_ob, stride_oh, stride_om,
+                                nheads,
+                                seqlen_k,
+                                softmax_scale,
+                                BLOCK_HEADDIM, BLOCK_M, BLOCK_N)

@@ -9,8 +9,8 @@ from typing import *
 import logging
 from textwrap import dedent
 import shutil
-from kernel_mas_langgraph.src.tools import CCECTool, AscendHostConstructorTool, CudaHostConstructorTool
-from kernel_mas_langgraph.src.utils import get_logger, sftp_file_transfer
+from kernel_mas_langgraph.src.tools import CCECTool
+from kernel_mas_langgraph.src.utils import get_logger, sftp_file_transfer, AscendHostConstructorTool, CudaHostConstructorTool
 from kernel_mas_langgraph import OUTPUT_PATH
 import paramiko
 import re
@@ -51,18 +51,18 @@ class CCECorrectnessTool(BaseTool):
     def _register_compiler(self):
         self.compiler = CCECTool(self.cce_flags)
 
-    def run(self, host_code: str, cce_code: str) -> Tuple[bool, str, bool, str]:
+    def run(self, minimal_host_code: str, cce_code: str) -> Tuple[bool, str, bool, str]:
 
         logger.info(f'Invoking the correctness verifier tool...')
         logger.info(f'Generated cce code:\n{cce_code}')
 
-        if os.path.splitext(host_code)[-1] == '.cpp':
+        if os.path.splitext(minimal_host_code)[-1] == '.cpp':
             kernel_path = os.path.dirname(self.kernel_path)
-            host_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, host_code)
+            host_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, minimal_host_code)
             if not os.path.exists(host_path):
-                raise Exception(f'The provided path for host code {host_code} does not exist!')
+                raise Exception(f'The provided path for host code {minimal_host_code} does not exist!')
             with open(host_path, 'r') as file:
-                host_code = file.read()
+                minimal_host_code = file.read()
 
         if os.path.splitext(cce_code)[-1] == '.cce':
             kernel_path = os.path.dirname(self.kernel_path)
@@ -73,9 +73,9 @@ class CCECorrectnessTool(BaseTool):
                 cce_code = file.read()
 
         # Preprocess host code
-        constructor = AscendHostConstructorTool(kernel_path=self.kernel_path, epsilon=self.epsilon)
+        constructor = AscendHostConstructorTool(kernel_path=self.kernel_path, epsilon=self.epsilon, agent_use=True)
         try:
-            host_code = constructor.construct(host_code=host_code, cce_code=cce_code)
+            host_code = constructor.construct(minimal_host_code=minimal_host_code, kernel_code=cce_code)
         except Exception as e:
             return False, None, False, e
         
@@ -308,18 +308,18 @@ class TritonCorrectnessTool(BaseTool):
 
         logger.info("Initializing correctness verifier tool successfully completed.")
 
-    def run(self, host_code: str, triton_code: str) -> Tuple[bool, str, bool, str]:
+    def run(self, minimal_host_code: str, triton_code: str) -> Tuple[bool, str, bool, str]:
 
         logger.info(f'Invoking the correctness verifier tool...')
         logger.info(f'Generated triton code:\n{triton_code}')
 
-        if os.path.splitext(host_code)[-1] == '.py':
+        if os.path.splitext(minimal_host_code)[-1] == '.py':
             kernel_path = os.path.dirname(self.kernel_path)
-            host_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, host_code)
+            host_path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path, minimal_host_code)
             if not os.path.exists(host_path):
-                raise Exception(f'The provided path for host code {host_code} does not exist!')
+                raise Exception(f'The provided path for host code {minimal_host_code} does not exist!')
             with open(host_path, 'r') as file:
-                host_code = file.read()
+                minimal_host_code = file.read()
 
         if os.path.splitext(triton_code)[-1] == '.py':
             kernel_path = os.path.dirname(self.kernel_path)
@@ -330,10 +330,9 @@ class TritonCorrectnessTool(BaseTool):
                 triton_code = file.read()
 
         # Preprocess host code
-        constructor = CudaHostConstructorTool(kernel_path=self.kernel_path,
-                                    epsilon=self.epsilon)
+        constructor = CudaHostConstructorTool(kernel_path=self.kernel_path, epsilon=self.epsilon)
         try:
-            host_code = constructor.construct(host_code=host_code, triton_code=triton_code)
+            host_code = constructor.construct(minimal_host_code=minimal_host_code, kernel_code=triton_code)
         except Exception as e:
             return False, None, False, e
         

@@ -1,0 +1,4 @@
+for(int i = 0; i < BLOCK_M; i++) {
+    m_i[i] = m_ij[i];
+    lse_i[i] = m_ij[i] + scalar_logf(scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i]);
+}

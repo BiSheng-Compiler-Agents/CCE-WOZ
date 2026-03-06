@@ -1,0 +1,38 @@
+#ifndef VL_T
+#define VL_T (256/sizeof(float))
+#endif
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_3(__gm__ float* output_ptr, uint64_t start_m, uint64_t start_n, uint64_t BLOCK_M, uint64_t BLOCK_N) {
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(0);
+
+    copy_gm_to_ubuf(data_out, output_ptr, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    for(int i = 0; i < BLOCK_M; i++) {
+        __VEC_SCOPE__ {
+            // Initialize max value to negative infinity
+            vector_f32 max_vec;
+            vbr(max_vec, -3.402823e38f);
+            vector_s32 temp_vec;
+            vbr(temp_vec, start_m * BLOCK_M + i);
+            uint16_t loop_count = (BLOCK_N + VL_T - 1) / VL_T;
+            for (uint16_t j = 0; j < loop_count; ++j) {
+                uint32_t elements_to_process = min(VL_T, BLOCK_N - j * VL_T);
+                vector_bool pred = (elements_to_process == VL_T) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+
+                vector_s32 indices;
+                vector_bool mask;
+                vci(indices, start_n + j * VL_T, INC_ORDER);
+                vcmp_lt(mask, temp_vec, indices, pred);                    
+                // Store the result
+                vsts(max_vec, data_out + i * BLOCK_N, j * VL_T, NORM_B32, mask);
+            }
+        }
+    }
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+
+    copy_ubuf_to_gm(output_ptr, data_out, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+}

@@ -250,7 +250,7 @@ class BaseAgent(ABC):
             self.checkpointer.delete_thread(thread_id=thread_id)
 
     def _extract_episodes(self, config: RunnableConfig, max_steps: int = 1):
-        self.logger.log_human_messages("Extracting episodes...")
+        self.logger.log_human_messages(f"Extracting episodes for agent {self.name}...")
         last_state = list(self.agent.get_state_history(config))[0].values
         messages = last_state.get('messages', [])
         if messages:
@@ -261,7 +261,7 @@ class BaseAgent(ABC):
                 store=self.store
                 )
             memory_manager.update('put', messages=messages, max_steps=max_steps)
-        self.logger.log_human_messages("Extracting episodes completed.")
+        self.logger.log_human_messages(f"Extracting episodes for agent {self.name} completed.")
     
     def stream_agent(self, config: RunnableConfig, user_prompt: str, context: Dict[str, Any]) -> Dict[str, Any]:
         self.logger.log_task(user_prompt, self.agent.name)
@@ -301,15 +301,11 @@ class BaseAgent(ABC):
                             else:
                                 pass
 
-        # TODO add hitl channel to propagate human tim offsets from managed agents to manager
         self.interrupt_start_time = time.time()
         while interrupted:
-            agent_run_start_time = list(self.agent.get_state_history(config))[0].values.get('start_time', None) 
-            if not agent_run_start_time:
-                raise ValueError("Agent run start time is empty!")
             decisions, time_spent_in_hitl = self._handle_interrupts(update)
             for namespace, step in self.agent.stream(
-                Command(update={'start_time': agent_run_start_time + time_spent_in_hitl}, resume={"decisions": decisions}),
+                Command(update={"cumulative_hitl_time": time_spent_in_hitl}, resume={"decisions": decisions}),
                 config,
                 context=context,
                 subgraphs=True,

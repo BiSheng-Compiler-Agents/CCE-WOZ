@@ -1,0 +1,37 @@
+#ifndef VL_T
+#define VL_T (256/sizeof(float))
+#endif
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_2(__gm__ float* output_ptr, __gm__ float* softmax_scale, uint64_t BLOCK_M, uint64_t BLOCK_N) {
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(0);
+    
+    copy_gm_to_ubuf(data_out, output_ptr, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    float scalar_val = *softmax_scale;
+    __VEC_SCOPE__ {            
+        uint16_t loop_count = (BLOCK_M * BLOCK_N + VL_T - 1) / VL_T;
+        for (uint16_t i = 0; i < loop_count; ++i) {
+            uint32_t elements_to_process = min(VL_T, BLOCK_M * BLOCK_N - i * VL_T);
+            vector_bool pred = (elements_to_process == VL_T) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+                    
+            // Load input vector
+            vector_f32 temp_vec;
+            vlds(temp_vec, data_out, i * VL_T, NORM);
+            
+            // Multiply input vector with scalar using vmuls
+            vector_f32 result_vec;
+            vmuls(result_vec, temp_vec, scalar_val, pred, MODE_ZEROING);
+            
+            // Store the result
+            vsts(result_vec, data_out, i * VL_T, NORM_B32, pred);
+        }
+    }
+
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    copy_ubuf_to_gm(output_ptr, data_out, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+}

@@ -1,0 +1,65 @@
+#ifndef DT
+#define DT float
+#endif
+
+#ifndef VL_T
+#define VL_T (256/sizeof(DT))
+#endif
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_1(__gm__ float* output_ptr, __gm__ float* q, __gm__ float* k, uint64_t BLOCK_M, uint64_t BLOCK_N, uint64_t BLOCK_HEADDIM) {
+    // Allocate unified buffer memory pointers
+    __ubuf__ float* data_q = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* data_k = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float) + BLOCK_N * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* temp = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float) + BLOCK_N * BLOCK_HEADDIM * sizeof(float) + BLOCK_N * BLOCK_M * sizeof(float) );
+
+    // Copy data from global memory to unified buffer
+    copy_gm_to_ubuf(data_q, q, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(data_k, k, 0, 1, (BLOCK_N * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    // Perform vectorized operations
+    for(int i = 0; i < BLOCK_M; i++) {
+        for(int j = 0; j < BLOCK_N; j++) {
+            __VEC_SCOPE__ {
+                // Initialize accumulator
+                vector_bool pred_all = pset_b32(PAT_ALL);
+                vector_f32 vreg_sum;
+                vbr(vreg_sum, 0.0f);
+                uint16_t loop_count = (BLOCK_HEADDIM + VL_T - 1) / VL_T;
+                for (uint16_t k_idx = 0; k_idx < loop_count; ++k_idx) {
+                    uint32_t elements_to_process = min(VL_T, BLOCK_HEADDIM - k_idx * VL_T);
+                    vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                    
+                    // Load data
+                    vector_f32 vreg_q;
+                    vector_f32 vreg_k;
+                    vlds(vreg_q, data_q + i * BLOCK_HEADDIM, k_idx * VL_T, NORM);
+                    vlds(vreg_k, data_k + j * BLOCK_HEADDIM, k_idx * VL_T, NORM);
+                    
+                    vector_f32 vreg_product;
+                    vmul(vreg_product, vreg_q, vreg_k, pred, MODE_ZEROING);
+                    
+                    vadd(vreg_sum, vreg_sum, vreg_product, pred, MODE_ZEROING);
+                }
+                
+                // Reduce to single sum
+                vcadd(vreg_sum, vreg_sum, pred_all, MODE_ZEROING);
+                
+                // Store result
+                vsts(vreg_sum, temp, 0, NORM_B32, pred_all);
+            }
+            set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+            data_out[i * BLOCK_N + j] = temp[0] + 1;
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(output_ptr, data_out, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+}

@@ -9,8 +9,13 @@ extern "C" __global__ [aicore] void flash_attention_fwd_kernel(
     __gm__ float* softmax_scale,
     uint64_t BLOCK_HEADDIM, uint64_t BLOCK_M, uint64_t BLOCK_N
 ) {
-    uint64_t start_m = get_block_idx();
-    uint64_t off_hb = get_block_idx();
+    #define VL_t (256/sizeof(float))
+    #define VL_T (256/sizeof(float))
+    
+    uint64_t pid = get_block_idx();
+    uint64_t denom = (seqlen_k + BLOCK_M - 1) / BLOCK_M;
+    uint64_t off_hb = pid / denom;
+    uint64_t start_m = pid % denom;
     
     uint64_t off_b = off_hb / nheads;
     uint64_t off_h = off_hb % nheads;
@@ -21,107 +26,125 @@ extern "C" __global__ [aicore] void flash_attention_fwd_kernel(
     uint64_t v_base = off_b * stride_vb + off_h * stride_vh;
     
     // Initialize accumulators
-    float m_i[16] = {(-3.402823e38f)};
-    float lse_i[16] = {(-3.402823e38f)};
-    float acc_o[16][16] = {0};
-    
+    __ubuf__ float* m_i = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* lse_i = (__ubuf__ float*)get_imm(BLOCK_M * sizeof(float));
+    __ubuf__ float* acc_o = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float));
+    __ubuf__ float* q = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float) + BLOCK_M * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* k = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* v = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float) + BLOCK_N * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* qk = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_N * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* m_ij = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_N * BLOCK_HEADDIM * sizeof(float) + BLOCK_M * BLOCK_N * sizeof(float));
+    __ubuf__ float* p = (__ubuf__ float*)get_imm(3 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_N * BLOCK_HEADDIM * sizeof(float) + BLOCK_M * BLOCK_N * sizeof(float));
+    __ubuf__ float* l_ij = (__ubuf__ float*)get_imm(3 * BLOCK_M * sizeof(float) + 2 * BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_N * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_M * BLOCK_N * sizeof(float));
+
+    for(uint64_t i = 0; i < BLOCK_M; i++) {
+        m_i[i] = -3.402823e38f;
+        lse_i[i] = -3.402823e38f;
+        l_ij[i] = 0.0f;
+    }
+    for(uint64_t i = 0; i < BLOCK_M; i++) {
+        for(uint64_t j = 0; j < BLOCK_HEADDIM; j++) {
+            acc_o[i * BLOCK_HEADDIM + j] = 0.0f;
+        }
+    }
+
+    // Load Q
+    copy_gm_to_ubuf(q, Q + q_base, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);pipe_barrier(PIPE_ALL);
+
     // Loop over K,V blocks
     uint64_t end_n = (start_m + 1) * BLOCK_M;
     if(end_n > seqlen_k) end_n = seqlen_k;
     
     for(uint64_t start_n = 0; start_n < end_n; start_n += BLOCK_N) {
-        // Load K and V blocks
-        float k[16][16];
-        float v[16][16];
-        
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                uint64_t k_offset = k_base + (start_n + i) * stride_kn + j;
-                uint64_t v_offset = v_base + (start_n + i) * stride_vn + j;
-                k[i][j] = K[k_offset];
-                v[i][j] = V[v_offset];
+        copy_gm_to_ubuf(k, K + k_base + start_n * stride_kn, 0, 1, (BLOCK_N * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+        copy_gm_to_ubuf(v, V + v_base + start_n * stride_vn, 0, 1, (BLOCK_N * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_N; j++) {
+                qk[i * BLOCK_N + j] = 0.0f;
             }
         }
-        
+
         // Compute Q @ K^T
-        float qk[16][16] = {0};
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                for(int k_idx = 0; k_idx < 16; k_idx++) {
-                    qk[i][j] += Q[q_base + i * stride_qm + k_idx] * k[k_idx][j];
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_N; j++) {
+                for(int k_idx = 0; k_idx < BLOCK_HEADDIM; k_idx++) {
+                    qk[i * BLOCK_N + j] += q[i * BLOCK_HEADDIM + k_idx] * k[j * BLOCK_HEADDIM + k_idx];
                 }
             }
         }
-        
+
         // Apply softmax scaling
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                qk[i][j] *= *softmax_scale;
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_N; j++) {
+                qk[i * BLOCK_N + j]  *= *softmax_scale;
             }
         }
         
         // Apply masking: set to -inf if i >= start_n + j
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                if(i < start_n + j) {
-                    qk[i][j] = (-3.402823e38f);
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_N; j++) {
+                if(start_m * BLOCK_M + i < start_n + j) {
+                    qk[i * BLOCK_N + j]  = (-3.402823e38f);
                 }
             }
         }
         
         // Compute softmax
-        float m_ij[16];
-        for(int i = 0; i < 16; i++) {
-            m_ij[i] = (-3.402823e38f);
-            for(int j = 0; j < 16; j++) {
-                if(qk[i][j] > m_ij[i]) m_ij[i] = qk[i][j];
+        for(int i = 0; i < BLOCK_M; i++) {
+            m_ij[i] = -3.402823e38f;
+            for(int j = 0; j < BLOCK_N; j++) {
+                if(qk[i * BLOCK_N + j] > m_ij[i]) m_ij[i] = qk[i * BLOCK_N + j];
             }
+            if(lse_i[i] > m_ij[i]) m_ij[i] = lse_i[i];
         }
         
-        float p[16][16];
-        float l_ij[16] = {0};
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                p[i][j] = scalar_expf(qk[i][j] - m_ij[i]);
-                l_ij[i] += p[i][j];
+        for(int i = 0; i < BLOCK_M; i++) {
+            float sum = 0.0;
+            for(int j = 0; j < BLOCK_N; j++) {
+                p[i * BLOCK_N + j] = scalar_expf(qk[i * BLOCK_N + j] - m_ij[i]);
+                sum += p[i * BLOCK_N + j];
             }
+            l_ij[i] = sum;
         }
         
         // Scale acc_o
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                acc_o[i][j] *= scalar_expf(m_i[i] - m_ij[i]);
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_HEADDIM; j++) {
+                acc_o[i * BLOCK_HEADDIM + j] *= scalar_expf(m_i[i] - m_ij[i]);
             }
         }
         
         // Update accumulator
-        for(int i = 0; i < 16; i++) {
-            for(int j = 0; j < 16; j++) {
-                for(int k_idx = 0; k_idx < 16; k_idx++) {
-                    acc_o[i][j] += p[i][k_idx] * v[k_idx][j];
+        for(int i = 0; i < BLOCK_M; i++) {
+            for(int j = 0; j < BLOCK_HEADDIM; j++) {
+                for(int k_idx = 0; k_idx < BLOCK_N; k_idx++) {
+                    acc_o[i * BLOCK_HEADDIM + j] += p[i * BLOCK_N + k_idx] * v[k_idx * BLOCK_HEADDIM + j];
                 }
             }
         }
         
         // Update m_i and lse_i
-        for(int i = 0; i < 16; i++) {
+        for(int i = 0; i < BLOCK_M; i++) {
             m_i[i] = m_ij[i];
             lse_i[i] = m_ij[i] + scalar_logf(scalar_expf(lse_i[i] - m_ij[i]) + l_ij[i]);
         }
     }
     
     // Final normalization
-    for(int i = 0; i < 16; i++) {
-        for(int j = 0; j < 16; j++) {
-            acc_o[i][j] *= scalar_expf(m_i[i] - lse_i[i]);
+    for(int i = 0; i < BLOCK_M; i++) {
+        for(int j = 0; j < BLOCK_HEADDIM; j++) {
+            acc_o[i * BLOCK_HEADDIM + j] *= scalar_expf(m_i[i] - lse_i[i]);
         }
     }
     
     // Store output
-    uint64_t out_base = off_b * stride_ob + off_h * stride_oh + start_m * BLOCK_M * stride_om;
-    for(int i = 0; i < 16; i++) {
-        for(int j = 0; j < 16; j++) {
-            Out[out_base + i * stride_om + j] = acc_o[i][j];
-        }
-    }
+    copy_ubuf_to_gm(Out + off_b * stride_ob + off_h * stride_oh + start_m * BLOCK_M * stride_om, acc_o , 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, stride_om, 0);
+
 }

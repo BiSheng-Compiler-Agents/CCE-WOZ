@@ -1,0 +1,57 @@
+#define VL_T (256/sizeof(float))
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_5(__gm__ float* p, __gm__ float* l_ij, __gm__ float* qk, __gm__ float* m_ij, uint64_t BLOCK_M, uint64_t BLOCK_N) {
+
+    __ubuf__ float* qk_ubuf = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* m_ij_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_N * sizeof(float));
+    __ubuf__ float* p_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_N * sizeof(float) + BLOCK_M * sizeof(float));
+    __ubuf__ float* l_ij_ubuf = (__ubuf__ float*)get_imm(2 * BLOCK_M * BLOCK_N * sizeof(float) + BLOCK_M * sizeof(float));
+    __ubuf__ float* temp = (__ubuf__ float*)get_imm(2 * BLOCK_M * BLOCK_N * sizeof(float) + 2 * BLOCK_M * sizeof(float));
+
+    // Copy input data to unified buffers
+    copy_gm_to_ubuf(qk_ubuf, qk, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(m_ij_ubuf, m_ij, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    for(int i = 0; i < BLOCK_M; i++) {
+        __VEC_SCOPE__{
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            vector_f32 vreg_add;
+            vector_f32 vreg_m_ij;
+            vbr(vreg_m_ij, m_ij_ubuf[i]);
+            vbr(vreg_add, 0.0f);
+            temp[0] = 0;
+            uint16_t inner_loopcount = (BLOCK_N + VL_T - 1) / VL_T;
+            for (uint16_t j = 0; j < inner_loopcount; ++j) {
+                uint32_t elements_to_process = min(VL_T, BLOCK_N - j * VL_T);
+                vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                vector_f32 vreg_qk;
+                vector_f32 vreg_p;
+                uint32_t offset = j * VL_T;
+                vlds(vreg_qk, qk_ubuf + i * BLOCK_N, offset, NORM);
+                vsub(vreg_p, vreg_qk, vreg_m_ij, pred, MODE_ZEROING);
+                vexp(vreg_p, vreg_p, pred, MODE_ZEROING);
+                vadd(vreg_add, vreg_add, vreg_p, pred, MODE_ZEROING);
+                vsts(vreg_p, p_ubuf + i * BLOCK_N, offset, NORM_B32, pred);
+            }
+            vcadd(vreg_add, vreg_add, pred_all, MODE_ZEROING);
+            // Store the accumulated result
+            vsts(vreg_add, temp, 0, NORM_B32, pred_all);
+        }
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        l_ij_ubuf[i] = temp[0];
+    }
+
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+
+    // Copy the results back to global memory
+    copy_ubuf_to_gm(p, p_ubuf, 0, 1, (BLOCK_M * BLOCK_N * sizeof(float) + 31) / 32, 0, 0);
+    copy_ubuf_to_gm(l_ij, l_ij_ubuf, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+}

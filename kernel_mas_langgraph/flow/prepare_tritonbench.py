@@ -11,7 +11,7 @@ sys.path.insert(0, '.')
 from kernel_mas_langgraph import DATASET_PATH
 import json
 from argparse import ArgumentParser
-from kernel_mas_langgraph.src.utils import set_logger, get_logger, HostCodeGenerator
+from kernel_mas_langgraph.src.utils import set_logger, get_logger, AscendHostConstructorTool
 from collections import Counter
 import logging
 
@@ -62,23 +62,27 @@ def create_host_files(dataset_name: str = 'TritonBench_G_v1', epsilon=1e-3):
     kernels.remove('data.sh')
     kernels.remove(f'{dataset_name}.json')
     kernels.remove('kernels.json')
-    generator = HostCodeGenerator()
+    generator = AscendHostConstructorTool(kernel_path=kernel_path, agent_use=False)
     for kernel in kernels:
         logger.info(f"Creating host code for {kernel}...")
-        kernel_path = os.path.join(dataset_path, kernel)
-        minimal_host_file = os.path.join(kernel_path, f'{kernel}.cpp')
+        kernel_dir = os.path.join(dataset_path, kernel)
+        minimal_host_path = os.path.join(kernel_dir, f'{kernel}.cpp')
         kernel_file_name = kernel + '_kernel' + '.py'
-        kernel_file = os.path.join(kernel_path, kernel_file_name)
-        host_file = os.path.join(kernel_path, f'{kernel}_host.cpp')
-        if not os.path.exists(minimal_host_file):
+        kernel_path = os.path.join(kernel_dir, kernel_file_name)
+        host_path = os.path.join(kernel_dir, f'{kernel}_host.cpp')
+        if not os.path.exists(minimal_host_path):
             # logger.warning(f"Minimal host script {minimal_host_file} does not exist. Please create it!")
             continue
-        if not os.path.exists(kernel_file):
+        if not os.path.exists(kernel_path):
             # logger.warning(f"Triton kernel script {kernel_file} does not exist. Please create it!")
             continue
+        
+        with open(minimal_host_path, 'r') as f:
+            minimal_host_code = f.read()
 
-        host_code = generator.construct(minimal_host_file, kernel_file)
-        with open(host_file, 'w') as f:
+        generator = AscendHostConstructorTool(kernel_path=kernel_path, agent_use=False)
+        host_code = generator.construct(minimal_host_code=minimal_host_code)
+        with open(host_path, 'w') as f:
             f.write(host_code)
 
 def main(args):

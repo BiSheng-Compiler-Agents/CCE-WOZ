@@ -1,0 +1,48 @@
+#define VL_T (256/sizeof(float))
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_6(__gm__ float* acc_o, __gm__ float* m_i, __gm__ float* m_ij, uint64_t BLOCK_M, uint64_t BLOCK_HEADDIM) {
+    __ubuf__ float* acc_o_ubuf = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* m_i_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float));
+    __ubuf__ float* m_ij_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float) + BLOCK_M * sizeof(float));
+    __ubuf__ float* temp_ubuf = (__ubuf__ float*)get_imm(BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 2 * BLOCK_M * sizeof(float));
+    
+    copy_gm_to_ubuf(acc_o_ubuf, acc_o, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(m_i_ubuf, m_i, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(m_ij_ubuf, m_ij, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    for(int i = 0; i < BLOCK_M; i++) {
+        __VEC_SCOPE__{
+            vector_f32 vreg_acc_o;
+            vector_f32 vreg_m_i;
+            vector_f32 vreg_m_ij;
+            vbr(vreg_m_i, m_i_ubuf[i]);
+            vbr(vreg_m_ij, m_ij_ubuf[i]);
+            vector_f32 vreg_diff;
+            vector_f32 vreg_exp;
+            uint16_t inner_loopcount = (BLOCK_HEADDIM + VL_T - 1) / VL_T;
+            for (uint16_t j = 0; j < inner_loopcount; ++j)
+            {
+                uint32_t offset = j * VL_T;
+                uint32_t elements_to_process = min(VL_T, BLOCK_HEADDIM - offset);
+                vector_bool pred = (elements_to_process == VL_T) ? pset_b32(PAT_ALL) : plt_b32(elements_to_process, POST_UPDATE);
+                
+                vlds(vreg_acc_o, acc_o_ubuf + i * BLOCK_HEADDIM, offset, NORM);
+                vsub(vreg_diff, vreg_m_i, vreg_m_ij, pred, MODE_ZEROING);
+                vexp(vreg_exp, vreg_diff, pred, MODE_ZEROING);
+                vmul(vreg_acc_o, vreg_acc_o, vreg_exp, pred, MODE_ZEROING);
+                vsts(vreg_acc_o, acc_o_ubuf + i * BLOCK_HEADDIM, offset, NORM_B32, pred);
+            } 
+        }
+    }
+
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    copy_ubuf_to_gm(acc_o, acc_o_ubuf, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+}

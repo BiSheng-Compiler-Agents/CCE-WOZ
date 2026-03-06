@@ -320,7 +320,7 @@ planning:
         - {{ tool.name }}: {{ tool.description }}
         Takes inputs:
             {%- for key, value in tool.args.items() %}
-            {%- if not key.endswith("tool_call_id") %}
+            {% if not key.endswith("tool_call_id") and not key.endswith("runtime") %}
             - {{ key }}: {{ value.description }}
             {%- endif %}
             {%- endfor %}
@@ -369,7 +369,7 @@ planning:
         - {{ tool.name }}: {{ tool.description }}
         Takes inputs:
             {%- for key, value in tool.args.items() %}
-            {%- if not key.endswith("tool_call_id") %}
+            {% if not key.endswith("tool_call_id") and not key.endswith("runtime") %}
             - {{ key }}: {{ value.description }}
             {%- endif %}
             {%- endfor %}

@@ -1,16 +1,35 @@
 import sys
 sys.path.insert(0, '.')
 from kernel_mas_langgraph import DATABASE_PATH, DB_URI
-from kernel_mas_langgraph.src.tools import StoreInstructionRetrieverTool, StoreExampleRetrieverTool, StoreHostRetrieverTool 
+from kernel_mas_langgraph.src.tools import StoreInstructionRetrieverTool, StoreExampleRetrieverTool, StoreHostRetrieverTool
+from kernel_mas_langgraph.src.utils import AscendHostConstructorTool, CudaHostConstructorTool  
 import os
 import glob
 from argparse import ArgumentParser
 import json
+import re
 import yaml
-from langgraph.store.postgres import PostgresStore
-from langgraph.store.postgres.base import ANNIndexConfig, PostgresIndexConfig
-from langchain.embeddings import init_embeddings
 from kernel_mas_langgraph.src.register import AgentFactory
+
+def parse_host_code(host_code: str, dsl: str) -> str:
+    # Extract init and reference functions
+    if dsl == 'cce':
+        match = re.search(r'^\s*#define\sgrid_dim\s.+', host_code, re.MULTILINE)
+        parsed_host_code = match.group(0) + '\n'
+        init_function, _, _ = AscendHostConstructorTool.parse_init_function(host_code)
+        reference_function = AscendHostConstructorTool.parse_reference_function(host_code)
+        parsed_host_code += init_function
+        parsed_host_code += reference_function
+    elif dsl == 'triton':
+        parsed_host_code = ''
+        init_function, _ = CudaHostConstructorTool.parse_init_function(host_code)
+        reference_function = CudaHostConstructorTool.parse_reference_function(host_code)
+        parsed_host_code += init_function
+        parsed_host_code += reference_function
+    else:
+        raise ValueError(f"Unknown dsl: {dsl}")
+
+    return parsed_host_code
 
 class StoreDataBase:
     def __init__(self, store_config: dict, dsl: str, prohibited_kernels: list[str]):
@@ -147,15 +166,23 @@ class StoreDataBase:
             )
         for kernel_name in os.listdir(self.kernels_folder):
             # Optimizer partitions host codes
-            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer_{self.keyword}_host.{self.host_file_extension}'), recursive=True))
-            optimized_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name, f'*_partition_*_optimizer.{self.kernel_file_extension}'), recursive=True))
+            host_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name,
+                                                       f'*_partition_*_optimizer_{self.keyword}_host.{self.host_file_extension}'),
+                                                       recursive=True))
+            optimized_files = sorted(glob.glob(os.path.join(self.kernels_folder, kernel_name,
+                                                            f'*_partition_*_optimizer.{self.kernel_file_extension}'),
+                                                            recursive=True))
             if host_files and optimized_files:
                 for i, (host_file, optimized_file) in enumerate(zip(host_files, optimized_files)):
                     with open(host_file, 'r') as f:
                         host_code = f.read()
+
+                    # Extract init and referecne functions
+                    parsed_host_code = parse_host_code(host_code, dsl=self.dsl)
+
                     with open(optimized_file, 'r') as f:
                         optimized_code = f.read()
-                    new_item = f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{optimized_code}"
+                    new_item = f"Host code for {self.keyword} device:\n{parsed_host_code}\nKernel code in {self.dsl}:\n{optimized_code}"
                     memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}_optimizer', value=new_item)
 
             # Translator partitions host codes
@@ -165,9 +192,13 @@ class StoreDataBase:
                 for i, (host_file, translated_file) in enumerate(zip(host_files, translated_files)):
                     with open(host_file, 'r') as f:
                         host_code = f.read()
+
+                    # Extract init and referecne functions
+                    parsed_host_code = parse_host_code(host_code, dsl=self.dsl)
+
                     with open(translated_file, 'r') as f:
                         translated_code = f.read()
-                    new_item = f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{translated_code}"
+                    new_item = f"Host code for {self.keyword} device:\n{parsed_host_code}\nKernel code in {self.dsl}:\n{translated_code}"
                     memory_manager.invoke('put', key=f'{kernel_name}_partition_{i}_translator', value=new_item)
 
     def update(self):
@@ -277,9 +308,13 @@ class FilesDataBase:
                 for host_file, optimized_file in zip(host_files, optimized_files):
                     with open(host_file, 'r') as f:
                         host_code = f.read()
+                    
+                    # Extract init and referecne functions
+                    parsed_host_code = parse_host_code(host_code, dsl=self.dsl)
+
                     with open(optimized_file, 'r') as f:
                         optimized_code = f.read()
-                    new_item = {"text": f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{optimized_code}"}
+                    new_item = {"text": f"Host code for {self.keyword} device:\n{parsed_host_code}\nKernel code in {self.dsl}:\n{optimized_code}"}
                     self.tester_db.append(new_item)
 
             # Translator partitions host codes
@@ -289,9 +324,13 @@ class FilesDataBase:
                 for host_file, translated_file in zip(host_files, translated_files):
                     with open(host_file, 'r') as f:
                         host_code = f.read()
+
+                    # Extract init and referecne functions
+                    parsed_host_code = parse_host_code(host_code, dsl=self.dsl)
+
                     with open(translated_file, 'r') as f:
                         translated_code = f.read()
-                    new_item = {"text": f"Host code for {self.keyword} device:\n{host_code}\nKernel code in {self.dsl}:\n{translated_code}"}
+                    new_item = {"text": f"Host code for {self.keyword} device:\n{parsed_host_code}\nKernel code in {self.dsl}:\n{translated_code}"}
                     self.tester_db.append(new_item)
 
         with open(self.tester_db_path, 'w') as f:

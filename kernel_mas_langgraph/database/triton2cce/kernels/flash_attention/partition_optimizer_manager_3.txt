@@ -1,0 +1,7 @@
+for(int i = 0; i < BLOCK_M; i++) {
+    m_ij[i] = -3.402823e38f;
+    for(int j = 0; j < BLOCK_N; j++) {
+        if(qk[i * BLOCK_N + j] > m_ij[i]) m_ij[i] = qk[i * BLOCK_N + j];
+    }
+    if(lse_i[i] > m_ij[i]) m_ij[i] = lse_i[i];
+}

@@ -26,6 +26,7 @@ import yaml
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain.messages import AIMessage, ToolCall
+import json
 
 class ArgsSchema(BaseModel):
     query: str = Field(..., description="The query to perform. This should be semantically close to your target information. Use the affirmative form rather than a question.")
@@ -81,7 +82,7 @@ class MemoryManager(BaseTool):
         items = self.memory_manager.search(query=query, limit=limit, config=self.config, filter=filter)
         if items:
             retrieved = [
-                f"\n\n===== EPISODE {str(i)} =====\n" + list(item.dict()["value"].values())[0]
+                f"\n\n===== EPISODE {str(i)} =====\n" + json.dumps(item.dict()["value"])
                 for i, item in enumerate(items)
             ]
     
@@ -176,3 +177,16 @@ class MemoryManager(BaseTool):
         
         return wrapped_tool_call
     
+if __name__ == "__main__":
+    from kernel_mas_langgraph.src.register import AgentFactory
+    store_config = {
+        "class": "DataBase",
+        "index_config":{
+            "embed_type": "all-MiniLM-L6-v2",
+            "fields": None
+        }
+    }
+    store = AgentFactory.register_store(store_config=store_config)
+    retriever = MemoryManager(dsl ='cce', agent='debugger', model = None, store=store)
+    info = retriever.update('get', query="CCE kernel for computing sum of exponentials per row ")
+    print(info)

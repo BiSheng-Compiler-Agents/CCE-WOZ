@@ -1,0 +1,5 @@
+for(int i = 0; i < BLOCK_M; i++) {
+    for(int j = 0; j < BLOCK_HEADDIM; j++) {
+        acc_o[i * BLOCK_HEADDIM + j] *= scalar_expf(m_i[i] - m_ij[i]);
+    }
+}

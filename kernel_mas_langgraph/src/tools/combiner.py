@@ -20,9 +20,6 @@ from langchain.tools import ToolRuntime
 from tree_sitter import Parser, Query, QueryCursor, Language
 import tree_sitter_python
 
-class NoArgs(BaseModel):
-    pass
-
 logger = get_logger(__name__, enable_console=True)
 
 class CCECombinerTool(BaseTool):
@@ -62,7 +59,7 @@ class CCECombinerTool(BaseTool):
         with open(os.path.join(path, metadata_file), 'r') as f:
             metadata = json.load(f)
         
-        vectorized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)))
+        vectorized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)), key=lambda x: int(re.search(r"partition_(\d+)_optimizer.cce", x).group(1)))
 
         if not vectorized_partition_files:
             message = dedent(f'''
@@ -82,10 +79,10 @@ class CCECombinerTool(BaseTool):
         
         vectorized_code = scalar_code.copy()
         offset = 0
-        for i, (f, (k, m)) in enumerate(zip(vectorized_partition_files, metadata.items())):
+        for i, (file_path, (k, m)) in enumerate(zip(vectorized_partition_files, metadata.items())):
             startline = m.get('startline') - 1 + offset
             endline = m.get('endline') + offset
-            with open(os.path.join(path, f), 'r') as f:
+            with open(file_path, 'r') as f:
                 vector_partition_code = f.read()
 
             num_vec_scopes = len(re.findall(r'__VEC_SCOPE__\s*\{', vector_partition_code))
@@ -163,7 +160,7 @@ class CCECombinerTool(BaseTool):
         with open(os.path.join(path, metadata_file), 'r') as f:
             metadata = json.load(f)
         
-        translated_partition_files = sorted(glob.glob(os.path.join(path, translator_file_names)))
+        translated_partition_files = sorted(glob.glob(os.path.join(path, translator_file_names)), key=lambda x: int(re.search(r"partition_(\d+)_translator.cce", x).group(1)))
 
         if not translated_partition_files:
             message = dedent(f'''
@@ -183,10 +180,10 @@ class CCECombinerTool(BaseTool):
         
         translated_code = bytes(triton_code, "utf-8")
         offset = 0
-        for i, (f, (k, m)) in enumerate(zip(translated_partition_files, metadata.items())):
+        for i, (file_path, (k, m)) in enumerate(zip(translated_partition_files, metadata.items())):
             startbyte = m.get('startbyte') + offset
             endbyte = m.get('endbyte') + offset
-            with open(os.path.join(path, f), 'r') as f:
+            with open(file_path, 'r') as f:
                 translated_partition_code = f.read()
 
             pat = re.compile(
@@ -242,7 +239,7 @@ class CCECombinerTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='combiner', args_schema=NoArgs)
+        @tool(name_or_callable='combiner')
         def wrapped_tool_call(runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
@@ -295,7 +292,7 @@ class TritonCombinerTool(BaseTool):
         with open(os.path.join(path, metadata_file), 'r') as f:
             metadata = json.load(f)
         
-        optimized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)))
+        optimized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)), key=lambda x: int(re.search(r"partition_(\d+)_optimizer.py", x).group(1)))
 
         if not optimized_partition_files:
             message = dedent(f'''
@@ -315,10 +312,10 @@ class TritonCombinerTool(BaseTool):
         
         optimized_code = bytes(original_kernel, "utf-8")
         offset = 0
-        for i, (f, (k, m)) in enumerate(zip(optimized_partition_files, metadata.items())):
+        for i, (file_path, (k, m)) in enumerate(zip(optimized_partition_files, metadata.items())):
             startbyte = m.get('startbyte') + offset
             endbyte = m.get('endbyte') + offset
-            with open(os.path.join(path, f), 'r') as f:
+            with open(file_path, 'r') as f:
                 optimized_partition_code = f.read()
 
             language = Language(tree_sitter_python.language())
@@ -379,7 +376,7 @@ class TritonCombinerTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='combiner', args_schema=NoArgs)
+        @tool(name_or_callable='combiner')
         def wrapped_tool_call(runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
@@ -405,6 +402,6 @@ class TritonCombinerTool(BaseTool):
 
 if __name__ == "__main__":
       
-    combinator = TritonCombinerTool(kernel_path='Triton_kernels/fused_softmax/fused_softmax_kernel.py', experiment='test_3')
+    combinator = CCECombinerTool(kernel_path='flash_attention/flash_attention_kernel.cce', experiment='flash_0')
     _, code = combinator._combine(agent='optimizer_manager')
     print(code)

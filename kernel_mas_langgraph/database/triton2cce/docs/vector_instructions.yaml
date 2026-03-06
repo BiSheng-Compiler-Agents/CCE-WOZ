@@ -102,6 +102,7 @@ vmuls: |-
         - Is the source Vector Register name.
         - The type of src0 must be the same as dst (vector_f32, vector_s32, etc.)
       - scalar (input type: STYPE):
+        - MUST be a scalar like float not a vector type. 
         - Is the source scalar value, it must match the data type of dst and src0.
         - For example, float for a f32, v64 vector.
       - mask (input type: vector_bool):
@@ -785,6 +786,24 @@ vcvtfi: |-
     vcvt(dst, src, mask, ROUND_A, RS_ENABLE, MODE_ZEROING); // converts type of elements in src  and stores in dst. Inactive lanes determined by mask is set to zero. 
     ```
 
+vci: |- 
+  Instruction Syntax:
+    - void vci(vector_##TYPE &dst, IDX_TYPE index, T order = INC_ORDER) 
+  Function Description:
+    - This instruction creates a continuous vector sequence from the start index stored in index and write the vector into the destination vector register dst.
+  Parameter Description:
+    - dst (type: vector_##TYPE &):
+      - Is the destination Vector Register name.
+      - ##TYPE: Is the type of vector register, s8 ,s16, s32, f16 or f32.
+    - index (type: IDX_TYPE):
+      - Is the start index of the sequence.
+      - IDX_TYPE: Is the type of vector register, int8_t, int16_t, int32_t, half, float.
+    - order:
+      - Is the order of indices. Can be either INC_ORDER or DEC_ORDER. 
+  Working Example(s):
+    ```
+    vci(dst, 0, INC_ORDER); // creates an increasing sequence starting from 0 like: 0, 1, 2, 3, 4, ... , vector_length
+    ```
 
 # Direct assignment to UB is done in scalar unit so no sync is needed. 
 # For vec_scope operations in scalar, PIPE_V to PIPE_S must be used after vec scope

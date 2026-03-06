@@ -14,22 +14,25 @@ from typing import Annotated
 from langgraph.errors import GraphRecursionError
 import time
 from typing import Any, Literal
+from operator import add
 
 logger = AgentLogger()
 
 class CountState(AgentState):
     step: Annotated[int | None, PrivateStateAttr]
     start_time: Annotated[int | None, PrivateStateAttr]
+    cumulative_hitl_time: Annotated[int | None, PrivateStateAttr, add]
 
 @before_model(state_schema=CountState)
 def step_counter(state: AgentState, runtime: Runtime) -> dict[str, Any]:
     step = state.get("step", -1)
     start_time = state.get("start_time", time.time())
+    hitl_offset = state.get("cumulative_hitl_time", 0.0)
     recursion_limit = runtime.context.get("recursion_limit", None)
     time_limit = runtime.context.get("time_limit", None)
     agent = runtime.context["agent"]
 
-    time_spent = int((time.time() - start_time) / 60) # in minutes
+    time_spent = int((time.time() - start_time - hitl_offset) / 60) # in minutes
     step += 1
     logger.log(f"Number of total steps spent in agent {agent}: {step}")
     if time_limit:

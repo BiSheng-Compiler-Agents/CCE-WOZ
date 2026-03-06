@@ -86,7 +86,7 @@ def main(args):
     agent_cls, agent, user_prompt = factory.create_agent(config)
 
     # read kernel
-    kernel_code, file_extension = read_kernel(args.kernel_path)
+    kernel_code, file_extension = read_kernel(args.kernel_path, args.dsl)
 
     # Run the MAS 
     user_prompt = user_prompt.replace('{ORIGINAL}', kernel_code)

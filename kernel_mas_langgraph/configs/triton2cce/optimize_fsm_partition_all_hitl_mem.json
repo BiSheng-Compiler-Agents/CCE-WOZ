@@ -495,6 +495,14 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "HumanInTheLoopMiddleware",
+                                                    "params": {
+                                                        "interrupt_on": {
+                                                            "correctness_verifier": true
+                                                        }
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
                                                         "dsl": "{{ dsl | tojson }}",
@@ -1000,6 +1008,14 @@
                                                         "dsl": "{{ dsl | tojson }}",
                                                         "planning_interval": "{{ planning_interval }}",
                                                         "check_empty_calls_only": true
+                                                    }
+                                                },
+                                                {
+                                                    "class": "HumanInTheLoopMiddleware",
+                                                    "params": {
+                                                        "interrupt_on": {
+                                                            "correctness_verifier": true
+                                                        }
                                                     }
                                                 },
                                                 {

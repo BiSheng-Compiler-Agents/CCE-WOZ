@@ -10,7 +10,7 @@ from typing import *
 import logging
 import textwrap
 import shutil
-from kernel_mas_langgraph.src.utils import get_logger, find_host_code
+from kernel_mas_langgraph.src.utils import get_logger, KernelParseError, parse_triton_kernel
 from kernel_mas_langgraph import LIB_PATH, DATASET_PATH, OUTPUT_PATH
 import tempfile
 from langchain.tools import tool, ToolRuntime
@@ -20,11 +20,6 @@ from langchain.tools import InjectedToolCallId
 from pydantic import BaseModel, Field
 from langchain.messages import ToolMessage
 import glob
-import inspect
-import triton
-import importlib
-from tree_sitter import Parser, Query, QueryCursor, Language
-import tree_sitter_python
 
 class ArgsSchema(BaseModel):
     code: str = Field(..., description="The generated CCE kernel code which should be compiled by the CCE compiler.")
@@ -219,37 +214,10 @@ class BishengIRTool(BaseTool):
         return False, compile_result['compiler_stderr']
     
     def _generate_python_wrapper(self, kernel_module: str, code: str) -> Tuple[bool, str]:
-        language = Language(tree_sitter_python.language())
-        code_bytes = bytes(code, "utf-8")
-        tree = Parser(language).parse(code_bytes)
-        query_text = b"""
-        (
-            decorated_definition
-                (decorator) @function.decorator
-                (
-                    function_definition
-                        (identifier) @function.name 
-                        (parameters) @function.parameters
-                ) @function
-                (#eq? @function.decorator "@triton.jit")
-        )
-
-        """
-        query = Query(language, query_text)
-        cursor = QueryCursor(query)
-        patterns = cursor.captures(tree.root_node)
-        if not patterns or len(patterns['function.parameters']) != 1:
-            return False, f"Found zero or more than one jitted kernel!"
-        
-        kernel_params = patterns['function.parameters'][0]
-        previous_const_expre = False
-        for param in kernel_params.children:
-            is_constexpr = param.type == "typed_parameter"
-            is_nonconst_expr = param.type == "identifier"
-            if previous_const_expre and is_nonconst_expr:
-                return False, "All tl.constexpr variables must be after non tl.constepxr variables!"
-            if is_constexpr:
-                previous_const_expre = True
+        try:
+            _, _, _, kernel_params_node = parse_triton_kernel(code)
+        except KernelParseError as e: 
+            return False, e
 
         args = []
         constexpr = []
@@ -260,7 +228,7 @@ class BishengIRTool(BaseTool):
                                 def main():
                                     n = 16
                                 """)
-        for param in kernel_params.children:
+        for param in kernel_params_node.children:
             is_constexpr = False
             if param.type == "typed_parameter":
                 is_constexpr = True

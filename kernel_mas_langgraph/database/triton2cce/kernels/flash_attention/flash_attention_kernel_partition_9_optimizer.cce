@@ -1,0 +1,57 @@
+#define VL_t (256/sizeof(float))
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_10(__gm__ float* Out, __gm__ float* acc_o, uint64_t out_base, uint64_t stride_om, uint64_t n_rows, uint64_t n_cols) {
+    // Each block processes one row of the matrix (16 elements per row)
+    // Use block_idx to determine which row to process
+    uint64_t row_idx = block_idx;
+    
+    // Check if we're within valid row range
+    if (row_idx >= n_rows) {
+        return;
+    }
+    
+    // Calculate the start positions for this row
+    uint64_t acc_row_start = row_idx * n_cols;
+    uint64_t out_row_start = out_base + row_idx * stride_om;
+    
+    // Process 16 elements per block (but check bounds)
+    uint64_t block_start = 0;  // Start from beginning of row
+    uint64_t num_elements_to_process = min((uint64_t)16, (uint64_t)n_cols);
+    
+    // Allocate unified buffer memory
+    __ubuf__ float* out_ubuf = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* acc_ubuf = (__ubuf__ float*)get_imm(16 * sizeof(float));
+    
+    // Copy data from global memory to unified buffer
+    copy_gm_to_ubuf(acc_ubuf, acc_o + acc_row_start + block_start, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    
+    // Process with vector operations
+    uint16_t loop_count = (num_elements_to_process + VL_t - 1) / VL_t;
+    
+    __VEC_SCOPE__ {
+        vector_bool pred_all = pset_b32(PAT_ALL);
+        
+        for (uint16_t j = 0; j < loop_count; ++j) {
+            vector_f32 vreg_acc;
+            uint32_t offset = j * VL_t;
+            
+            // Load data from unified buffer
+            vlds(vreg_acc, acc_ubuf, offset, NORM);
+            
+            // Store data to unified buffer (this represents the operation)
+            vsts(vreg_acc, out_ubuf, offset, NORM_B32, pred_all);
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(Out + out_row_start + block_start, out_ubuf, 0, 1, (num_elements_to_process * sizeof(float) + 31) / 32, 0, 0);
+    
+    set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+}

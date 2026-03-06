@@ -9,6 +9,7 @@ from langgraph.types import Command
 from typing import Callable
 import tempfile
 from kernel_mas_langgraph.src.tools import CCECTool, BishengIRTool
+from kernel_mas_langgraph.src.utils import KernelParseError, parse_cce_kernel, parse_triton_kernel
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 import os
 import shutil
@@ -52,36 +53,13 @@ class InputChecker(AgentMiddleware):
             raise ValueError(f"Unknown dsl: {self.dsl}")
         
     def _check_kernels(self, code) -> bool:
-        if self.dsl == 'cce':
-            pat = re.compile(
-                r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
-                re.DOTALL
-            )
-            match = pat.search(code)
-            if not match:
-                return False
-        elif self.dsl == "triton":
-            language = Language(tree_sitter_python.language())
-            code_bytes = bytes(code, "utf-8")
-            tree = Parser(language).parse(code_bytes)
-            query_text = b"""
-            (
-                decorated_definition
-                    (decorator) @function.decorator
-                    (
-                        function_definition
-                            (identifier) @function.name 
-                            (parameters) @function.parameters
-                    ) @function
-                    (#eq? @function.decorator "@triton.jit")
-            )
-
-            """
-            query = Query(language, query_text)
-            cursor = QueryCursor(query)
-            patterns = cursor.captures(tree.root_node)
-            if not patterns:
-                return False
+        try:
+            if self.dsl == 'cce':
+                parse_cce_kernel(code)
+            elif self.dsl == "triton":
+                parse_triton_kernel(code)
+        except KernelParseError:
+            return False
     
         return True
 

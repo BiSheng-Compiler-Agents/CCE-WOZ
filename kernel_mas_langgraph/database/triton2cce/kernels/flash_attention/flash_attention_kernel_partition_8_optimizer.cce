@@ -1,0 +1,48 @@
+#define VL_T (256/sizeof(float))
+
+extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ float* acc_o, __gm__ float* m_i, __gm__ float* lse_i, uint64_t BLOCK_M, uint64_t BLOCK_HEADDIM) {    
+    // Allocate unified buffer memory pointers
+    __ubuf__ float* data_m = (__ubuf__ float*)get_imm(0);
+    __ubuf__ float* data_lse = (__ubuf__ float*)get_imm(1 * BLOCK_M * sizeof(float));
+    __ubuf__ float* data_out = (__ubuf__ float*)get_imm(2 * BLOCK_M * sizeof(float));
+    
+    // Copy data from global memory to unified buffer
+    copy_gm_to_ubuf(data_m, m_i, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(data_lse, lse_i, 0, 1, (BLOCK_M * sizeof(float) + 31) / 32, 0, 0);
+    copy_gm_to_ubuf(data_out, acc_o, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+
+    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+
+    for(uint16_t i = 0; i < BLOCK_M; i++) {
+        __VEC_SCOPE__ {
+            vector_bool pred_all = pset_b32(PAT_ALL);
+            
+            vector_f32 vreg_m;
+            vector_f32 vreg_lse;
+            vbr(vreg_m, data_m[i]);
+            vbr(vreg_lse, data_lse[i]);
+            vector_f32 vreg_diff;
+            vsub(vreg_diff, vreg_m, vreg_lse, pred_all, MODE_ZEROING);
+            vector_f32 vreg_exp;
+            vexp(vreg_exp, vreg_diff, pred_all, MODE_ZEROING);
+            // Process each row
+            uint16_t loop_count = (BLOCK_HEADDIM + VL_T - 1) / VL_T;
+            for (uint16_t j = 0; j < loop_count; ++j) {
+                uint32_t elements_to_process = min(VL_T, (BLOCK_HEADDIM - j * VL_T));
+                vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
+                vector_f32 vreg_acc;
+                vlds(vreg_acc, data_out + i * BLOCK_HEADDIM, j * VL_T, NORM);
+                vmul(vreg_acc, vreg_acc, vreg_exp, pred, MODE_ZEROING);
+                vsts(vreg_acc, data_out + i * BLOCK_HEADDIM, j * VL_T, NORM_B32, pred);
+            }
+        }
+    }
+    
+    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    
+    // Copy result back to global memory
+    copy_ubuf_to_gm(acc_o, data_out, 0, 1, (BLOCK_M * BLOCK_HEADDIM * sizeof(float) + 31) / 32, 0, 0);
+    
+}

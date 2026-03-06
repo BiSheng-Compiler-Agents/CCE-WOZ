@@ -1,0 +1,8 @@
+for(int i = 0; i < BLOCK_M; i++) {
+    float sum = 0.0;
+    for(int j = 0; j < BLOCK_N; j++) {
+        p[i * BLOCK_N + j] = scalar_expf(qk[i * BLOCK_N + j] - m_ij[i]);
+        sum += p[i * BLOCK_N + j];
+    }
+    l_ij[i] = sum;
+}

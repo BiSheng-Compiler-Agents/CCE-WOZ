@@ -1,6 +1,5 @@
 from .base import BaseTool
 from .syntax_verifier import CCECTool, BishengIRTool
-from .constructor import AscendHostConstructorTool, CudaHostConstructorTool
 from .correctness_verifier import CCECorrectnessTool, TritonCorrectnessTool
 from .fileio import FileLoadTool, FileSaveTool
 from .rag import FileExampleRetrieverTool, FileInstructionRetrieverTool, FileHostRetrieverTool, StoreExampleRetrieverTool, StoreHostRetrieverTool, StoreInstructionRetrieverTool
@@ -14,8 +13,6 @@ __all__ = [
     'BaseTool',
     'BishengIRTool',
     'CCECTool',
-    'AscendHostConstructorTool',
-    'CudaHostConstructorTool',
     'CCECorrectnessTool',
     'TritonCorrectnessTool',
     'FileLoadTool',

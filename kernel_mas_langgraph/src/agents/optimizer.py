@@ -127,7 +127,11 @@ class Optimizer(BaseAgent):
                 "time_limit": self.time_limit,
                 "partition_number": partition_number
                 }
+            time_spent_in_hitl = 0.0
             for i in range(self.num_retries):
+                states_list = list(self.agent.get_state_history(config))
+                if states_list:
+                    time_spent_in_hitl += states_list[0].values.get("cumulative_hitl_time", 0.0)
                 # Reset states 
                 self._reset_state(thread_id)
                 try:
@@ -160,6 +164,7 @@ class Optimizer(BaseAgent):
                             )
                         ],
                     "fsm_state_transition": 0, 
+                    "cumulative_hitl_time": time_spent_in_hitl
                     })
                         
             final_answer = result["messages"][-1].content
@@ -179,7 +184,8 @@ class Optimizer(BaseAgent):
                         ],
                     "partition_number": partition_number,
                     "is_final_answer": is_final_answer if not self.partition else False,
-                    "fsm_state_transition": 1 if partition_number == total_partitions and self.partition else 0
+                    "fsm_state_transition": 1 if partition_number == total_partitions and self.partition else 0,
+                    "cumulative_hitl_time": time_spent_in_hitl
                     })
 
         return wrapped_agent_call

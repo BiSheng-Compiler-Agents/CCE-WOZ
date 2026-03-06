@@ -108,8 +108,11 @@ class MemoryTranslator(BaseAgent):
                 "recursion_limit": self.recursion_limit,
                 "time_limit": self.time_limit
                 }
+            time_spent_in_hitl = 0.0
             for i in range(self.num_retries):
-                # Reset states 
+                states_list = list(self.agent.get_state_history(config))
+                if states_list:
+                    time_spent_in_hitl += states_list[0].values.get("cumulative_hitl_time", 0.0)                  # Reset states 
                 self._reset_state(thread_id)
                 try:
                     result = self.stream_agent(config, user_message, context)
@@ -140,6 +143,7 @@ class MemoryTranslator(BaseAgent):
                             )
                         ],
                     "fsm_state_transition": 0, 
+                    "cumulative_hitl_time": time_spent_in_hitl
                     })
 
             final_answer = result["messages"][-1].content
@@ -157,7 +161,8 @@ class MemoryTranslator(BaseAgent):
                             tool_call_id=tool_call_id
                             )
                         ],
-                    "fsm_state_transition": 1 if is_final_answer else 0
+                    "fsm_state_transition": 1 if is_final_answer else 0,
+                    "cumulative_hitl_time": time_spent_in_hitl
                     })
 
         return wrapped_agent_call

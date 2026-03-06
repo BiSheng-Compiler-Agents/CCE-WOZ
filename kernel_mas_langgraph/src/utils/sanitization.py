@@ -4,7 +4,7 @@ sys.path.insert(0, '.')
 from dotenv import find_dotenv, load_dotenv
 import os
 from typing import *
-from kernel_mas.src.utils import get_logger
+from kernel_mas_langgraph.src.utils import get_logger, parse_cce_kernel, parse_triton_kernel, KernelParseError
 import json
 from pathlib import Path
 from jsonschema import validate
@@ -150,7 +150,7 @@ def check_config(config: Dict) -> None:
     logger.info("Conent of config file:")
     logger.info(json.dumps(config, indent=4))
 
-def read_kernel(kernel_path: str) -> Tuple[str, str]:
+def read_kernel(kernel_path: str, dsl: str) -> Tuple[str, str]:
     """
     Reads Triton kernel file and checks for validity of the specified path
     """
@@ -168,21 +168,12 @@ def read_kernel(kernel_path: str) -> Tuple[str, str]:
     # kernel_arguments that are arrays must have ptr in their names otherwise they will be treated as scalar in syntax verifier
     # Rules in input triton kernels:
     # 1- arrays must have ptr in their names
-    if ext == '.py':
-        kernel_module = os.path.basename(kernel_path).split('.')[0]
-        spec = importlib.util.spec_from_file_location("temp_mod", os.path.join(DATASET_PATH, kernel_path))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        kernels_list = list(filter(lambda x: isinstance(x[1], triton.JITFunction), inspect.getmembers(module)))
-        if len(kernels_list) != 1:
-            raise Exception(f"Found zero or more than one jitted kernel in {kernel_module}!")
-        kernel = kernels_list[0][1]
-        previous_const_expre = False
-        for param in kernel.params:
-            is_constexpr = param.is_constexpr
-            if previous_const_expre and not is_constexpr:
-                raise ValueError("All tl.constexpr variables must be after non tl.constepxr variables!")
-            if is_constexpr:
-                previous_const_expre = True
-            
-    return kernel_code, ext
+    try:
+        if ext == '.py':
+            parsed_kernel_code, _, _, _ = parse_triton_kernel(kernel_code)
+        elif ext == '.cce':
+            parsed_kernel_code, _, _ = parse_cce_kernel(kernel_code)
+    except KernelParseError as e:
+        raise Exception(e)
+
+    return parsed_kernel_code, ext
