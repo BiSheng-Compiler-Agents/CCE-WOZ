@@ -8,7 +8,7 @@ from langchain.messages import ToolMessage
 from langgraph.types import Command
 from typing import Callable
 import tempfile
-from kernel_mas_langgraph.src.tools import CCECTool
+from kernel_mas_langgraph.src.tools import CCECTool, BishengIRTool
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 import os
 import shutil
@@ -16,6 +16,8 @@ from textwrap import dedent
 import re
 from kernel_mas_langgraph import OUTPUT_PATH
 import json
+from tree_sitter import Parser, Query, QueryCursor, Language
+import tree_sitter_python
 
 class InputChecker(AgentMiddleware):
     """Middleware that checks if input of agents are valid
@@ -25,16 +27,63 @@ class InputChecker(AgentMiddleware):
     def __init__(
         self,
         *,
-        cce_flags: dict,
         kernel_path: str,
         experiment: str,
+        dsl: str,
+        bishengir_flags: dict = None,
+        cce_flags: dict = None,
         **kwargs
     ) -> None:
         super().__init__()
 
         self.cce_flags = cce_flags
+        self.bishengir_flags = bishengir_flags
         self.kernel_path = kernel_path
         self.experiment = experiment
+        self.dsl = dsl
+        self._register_compilers()
+
+    def _register_compilers(self):
+        if self.dsl == 'triton':
+            self.compiler = BishengIRTool(compiler_flags=self.bishengir_flags)
+        elif self.dsl == 'cce':
+            self.compiler = CCECTool(compiler_flags=self.cce_flags)
+        else:
+            raise ValueError(f"Unknown dsl: {self.dsl}")
+        
+    def _check_kernels(self, code) -> bool:
+        if self.dsl == 'cce':
+            pat = re.compile(
+                r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
+                re.DOTALL
+            )
+            match = pat.search(code)
+            if not match:
+                return False
+        elif self.dsl == "triton":
+            language = Language(tree_sitter_python.language())
+            code_bytes = bytes(code, "utf-8")
+            tree = Parser(language).parse(code_bytes)
+            query_text = b"""
+            (
+                decorated_definition
+                    (decorator) @function.decorator
+                    (
+                        function_definition
+                            (identifier) @function.name 
+                            (parameters) @function.parameters
+                    ) @function
+                    (#eq? @function.decorator "@triton.jit")
+            )
+
+            """
+            query = Query(language, query_text)
+            cursor = QueryCursor(query)
+            patterns = cursor.captures(tree.root_node)
+            if not patterns:
+                return False
+    
+        return True
 
     def wrap_tool_call(
         self,
@@ -45,24 +94,18 @@ class InputChecker(AgentMiddleware):
         if request.tool_call['name'] == "tester":
             # check if there are compilation errors
             # tester agent should not deal with compilation issues
-            temp_path = tempfile.mkdtemp(prefix="check_inputs_", dir="/tmp")
-            cce_file_temp = os.path.join(temp_path, 'kernel_debug.cce')
             args = request.tool_call['args']
-            cce_code = args.get('cce_code', None)
-            if not cce_code:
+            code = args.get('code', None)
+            if not code:
                 return ToolMessage(
-                    content="cce_code is a required field and connot be empty when calling tester!",
+                    content="code is a required field and connot be empty when calling tester!",
                     tool_call_id=request.tool_call['id']
                     )
 
-            with open(cce_file_temp, 'w') as f:
-                f.write(cce_code)
-
-            compiler_result = CCECTool.compile(cce_file_temp, **(self.cce_flags or {}))
-            shutil.rmtree(temp_path)
-            if not compiler_result['status']:
+            status, compiler_error = self.compiler.run(code)
+            if not status:
                 message = dedent(f'''The code you tried to provide to the tester agent cannot be compiled due to following errors:
-                {compiler_result['compiler_stderr']}
+                {compiler_error}
                 ''').strip()
                 return Command(update={
                         "messages": [
@@ -77,16 +120,12 @@ class InputChecker(AgentMiddleware):
                         }) 
             
             # Check entry function is in the cce code
-            pat = re.compile(
-                r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
-                re.DOTALL
-                )
-            match = pat.search(cce_code)
-            if not match:
+            status = self._check_kernels(code)
+            if not status:
                 return Command(update={
                         "messages": [
                             ToolMessage(
-                                content="Entry function is missing from the cce code!",
+                                content="Entry function is missing from the code!",
                                 tool_call_id=request.tool_call['id'],
                                 name=request.tool_call['name'],
                                 status="error"
@@ -97,44 +136,45 @@ class InputChecker(AgentMiddleware):
             
             # Overwrite the task
             task = dedent(f'''
-                          You have been given a cce kernel which you should test with the provided input size and grid dim values.
-                          The cpu_reference function logic must comply with the provided cce kernel.
+                          You have been given a kernel which you should test with the provided input size and grid dim values.
+                          The cpu_reference function logic must comply with the provided kernel.
                           ''').strip()
                         
             # Optimizer is not allowed to simplify code to tester
             if request.runtime.context["agent"] == "optimizer":
-                match = re.search(r"__VEC_SCOPE__", cce_code)
-                if not match:
-                    message = dedent('''
-                                    The code provided to the tester is not optimized!
-                                    Make sure to optimize the cce code using vector instructions such as `vlds` before outputing your final answer.
-                                    ''').strip()
-                    
-                    return Command(update={
-                        "messages": [
-                            ToolMessage(
-                                content=message,
-                                tool_call_id=request.tool_call['id'],
-                                name=request.tool_call['name'],
-                                status="error"
-                                )
-                            ],
-                        "fsm_state_transition": -1
-                        }) 
+                if self.dsl == 'cce':
+                    match = re.search(r"__VEC_SCOPE__", code)
+                    if not match:
+                        message = dedent('''
+                                        The code provided to the tester is not optimized!
+                                        Make sure to optimize the cce code using vector instructions such as `vlds` before outputing your final answer.
+                                        ''').strip()
+                        
+                        return Command(update={
+                            "messages": [
+                                ToolMessage(
+                                    content=message,
+                                    tool_call_id=request.tool_call['id'],
+                                    name=request.tool_call['name'],
+                                    status="error"
+                                    )
+                                ],
+                            "fsm_state_transition": -1
+                            }) 
                 
                 # Overwrite the task
                 partition_number = request.runtime.context.get("partition_number", 0)
                 task = dedent(f'''
-                            You have been given a cce kernel which you should test with the provided input sizes and grid dim values.
-                            The cpu_reference function logic MUST comply with the cce kernel stored in partition_optimizer_manager_{partition_number}.txt.
+                            You have been given a kernel which you should test with the provided input sizes and grid dim values.
+                            The cpu_reference function logic MUST comply with the kernel stored in partition_optimizer_manager_{partition_number}.txt.
                             ''').strip()    
                 
             if request.runtime.context["agent"] == "translator":
                 # Overwrite the task
                 partition_number = request.runtime.context.get("partition_number", 0)
                 task = dedent(f'''
-                            You have been given a cce kernel which you should test with the provided input sizes and grid dim values.
-                            The cpu_reference function logic MUST comply with the triton kernel stored in partition_translator_manager_{partition_number}.txt.
+                            You have been given a kernel which you should test with the provided input sizes and grid dim values.
+                            The cpu_reference function logic MUST comply with the kernel stored in partition_translator_manager_{partition_number}.txt.
                             ''').strip()
                 
             grid_dim = 1
@@ -144,32 +184,26 @@ class InputChecker(AgentMiddleware):
             if 'inputs_size' in args:
                 inputs_size = args['inputs_size']
             
-            modified_call = {**request.tool_call, "args": {"task": task, "cce_code": cce_code, 'grid_dim': grid_dim, "inputs_size": inputs_size}}
+            modified_call = {**request.tool_call, "args": {"task": task, "code": code, 'grid_dim': grid_dim, "inputs_size": inputs_size}}
             request = request.override(tool_call=modified_call)
                 
         elif request.tool_call['name'] == "debugger":
             # check if there are compilation errors
             # debugger agent input should be compilable
-            temp_path = tempfile.mkdtemp(prefix="check_inputs_", dir="/tmp")
-            cce_file_temp = os.path.join(temp_path, 'kernel_debug.cce')
             args = request.tool_call['args']
-            cce_code = args.get('cce_code', None)
-            if not cce_code:
+            code = args.get('code', None)
+            if not code:
                 return ToolMessage(
-                    content="cce_code is a required field and connot be empty when calling debugger!",
+                    content="code is a required field and connot be empty when calling debugger!",
                     tool_call_id=request.tool_call['id'],
                     name=request.tool_call['name'],
                     status="error"
-                    )
-
-            with open(cce_file_temp, 'w') as f:
-                f.write(cce_code)
-
-            compiler_result = CCECTool.compile(cce_file_temp, **(self.cce_flags or {}))
-            shutil.rmtree(temp_path)
-            if not compiler_result['status']:
+                )
+                    
+            status, compiler_message = self.compiler.run(code)
+            if not status:
                 message = dedent(f'''The code you tried to provide to the debugger agent cannot be compiled due to following errors:
-                {compiler_result['compiler_stderr']}
+                {compiler_message}
                 ''').strip()
 
                 return ToolMessage(
@@ -180,12 +214,8 @@ class InputChecker(AgentMiddleware):
                     )
             
             # Check entry function is in the cce code
-            pat = re.compile(
-                r'extern\s+"C"\s+__global__\s+\[aicore\\?\]\s+void\s+(\S+)\s*\((.*?)\)\s*',
-                re.DOTALL
-                )
-            match = pat.search(cce_code)
-            if not match:
+            status = self._check_kernels(code)
+            if not status:
                 return ToolMessage(
                         content="Entry function is missing from the cce code!",
                         tool_call_id=request.tool_call['id'],
@@ -195,26 +225,36 @@ class InputChecker(AgentMiddleware):
 
             # If the optimizer agent is trying to call debugger, make sure it has optimized the code 
             if request.runtime.context["agent"] == "optimizer": 
-                match = re.search(r"__VEC_SCOPE__", cce_code)
-                if not match:
-                    message = ('''The code you tried to provide to the debugger agent is not optimized!
-                    Make sure to optimize the cce code using vector instructions such as `vlds` before giving it to the debugger agent.
-                    ''').strip()
-                    
-                    return ToolMessage(
-                        content=message,
-                        tool_call_id=request.tool_call['id'],
-                        name=request.tool_call['name'],
-                        status="error"
-                        )
-                
-            # Overwrite the task
-            partition_number = request.runtime.context.get("partition_number", 0)
-            task = dedent(f'''
+                if self.dsl == 'cce':
+                    match = re.search(r"__VEC_SCOPE__", code)
+                    if not match:
+                        message = ('''The code you tried to provide to the debugger agent is not optimized!
+                        Make sure to optimize the cce code using vector instructions such as `vlds` before giving it to the debugger agent.
+                        ''').strip()
+                        
+                        return ToolMessage(
+                            content=message,
+                            tool_call_id=request.tool_call['id'],
+                            name=request.tool_call['name'],
+                            status="error"
+                            )
+
+                # Overwrite the task
+                partition_number = request.runtime.context.get("partition_number", 0)
+                task = dedent(f'''
+                            You have been given a faulty cce kernel which is not correct. Please debug the kernel to ensure its correctness.
+                            The debugged kernel must implement the logic in the original correct kernel.
+                            The original correct kernel is stored in file partition_optimizer_manager_{partition_number}.txt.''').strip()
+            
+            if request.runtime.context["agent"] == "translator":
+                # Overwrite the task
+                partition_number = request.runtime.context.get("partition_number", 0)
+                task = dedent(f'''
                           You have been given a faulty cce kernel which is not correct. Please debug the kernel to ensure its correctness.
-                          The debugged kernel must use vector instructions to implement the logic in the original correct cce kernel.
-                          The original correct cce kernel is stored in file partition_optimizer_manager_{partition_number}.txt.''').strip()
-            modified_call = {**request.tool_call, "args": {"task": task, "cce_code": cce_code}}
+                          The debugged kernel must implement the logic in the original correct kernel.
+                          The original correct kernel is stored in file partition_translator_manager_{partition_number}.txt.''').strip()
+                
+            modified_call = {**request.tool_call, "args": {"task": task, "code": code}}
             request = request.override(tool_call=modified_call)
                 
         elif request.runtime.context["agent"] == "optimizer_manager" and request.tool_call['name'] == "optimizer":
@@ -244,8 +284,8 @@ class InputChecker(AgentMiddleware):
             args = request.tool_call['args']
             # Overwrite the task
             task = dedent(f'''
-                          Optimize the cce code stored in the given file.''').strip()
-            modified_call = {**request.tool_call, "args": {"task": task, "cce_code": f'partition_optimizer_manager_{partition_number}.txt'}}
+                          Optimize the kernel code stored in the given file.''').strip()
+            modified_call = {**request.tool_call, "args": {"task": task, "code": f'partition_optimizer_manager_{partition_number}.txt'}}
             request = request.override(tool_call=modified_call)
 
         elif request.runtime.context["agent"] == "translator_manager" and request.tool_call['name'] == "translator":
@@ -276,7 +316,7 @@ class InputChecker(AgentMiddleware):
             # Overwrite the task
             task = dedent(f'''
                           Translate the partial Triton code stored in the given file.''').strip()
-            modified_call = {**request.tool_call, "args": {"task": task, "triton_code": f'partition_translator_manager_{partition_number}.txt'}}
+            modified_call = {**request.tool_call, "args": {"task": task, "code": f'partition_translator_manager_{partition_number}.txt'}}
             request = request.override(tool_call=modified_call)
 
         elif request.runtime.context["agent"] == "tester" and request.tool_call['name'] == "correctness_verifier":
@@ -290,7 +330,7 @@ class InputChecker(AgentMiddleware):
                     status="error"
                     )
             
-            modified_call = {**request.tool_call, "args": {"host_code": host_code, "cce_code": request.runtime.context['test_file']}}
+            modified_call = {**request.tool_call, "args": {"host_code": host_code, "code": request.runtime.context['test_file']}}
             request = request.override(tool_call=modified_call)
 
         return handler(request)

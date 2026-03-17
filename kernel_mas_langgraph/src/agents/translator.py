@@ -25,7 +25,7 @@ from langchain.tools import InjectedToolCallId
 from typing import Annotated
 from pydantic import BaseModel, Field
 import os
-from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langgraph.types import RetryPolicy
@@ -37,7 +37,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    triton_code: str = Field(..., description="The original Triton kernel code which should be translated to cce kernel.")
+    code: str = Field(..., description="The original Triton kernel code which should be translated to cce kernel. This could be the name of the file containing the Triton kernel as well")
 
 class Translator(BaseAgent):
     def __init__(self,
@@ -80,14 +80,14 @@ class Translator(BaseAgent):
     @property
     def agent_call(self):
         @tool(name_or_callable="translator", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, triton_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]):
+        def wrapped_agent_call(task: str, code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]):
             """This agent is specialized in translating triton kernels to cce kernels. Accepts Triton codes as input and translates them to CCE without any optimizations.
 
             """
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
@@ -107,7 +107,24 @@ class Translator(BaseAgent):
             if self.partition else \
                 f'{kernel_name}_translator.cce'
             cce_file = os.path.join(output_dir, file_name)
-            user_message = f'Task:\n{task}\nTriton code:\n{triton_code}'
+            if self.resume and os.path.isfile(cce_file):
+                with open(cce_file, 'r') as f:
+                    final_answer = f.read()
+                partition_number += 1
+                is_final_answer = True
+                self.logger.log_final_answer(final_answer, self.agent.name)
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "partition_number": partition_number,
+                    "fsm_state_transition": 1 if (partition_number == total_partitions and self.partition) or (not self.partition and is_final_answer) else 0
+                    })
+            
+            user_message = f'Task:\n{task}\nKernel code:\n{code}'
             context = {
                 "agent": "translator",
                 "recursion_limit": self.recursion_limit,

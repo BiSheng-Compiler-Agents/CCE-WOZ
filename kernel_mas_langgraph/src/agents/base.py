@@ -79,6 +79,7 @@ class BaseAgent(ABC):
         self.terminate_when_failed = kwargs.get("terminate_when_failed", False)
         self.prompt_optimizer_config = kwargs.get("prompt_optimizer", None)
         self.hitl_cooldown_time = kwargs.get("hitl_cooldown_time", None)
+        self.resume = kwargs.get("resume", False)
 
         assert not (checkpointer is False and self.prompt_optimizer_config is not None), \
         "checkpointer cannot be False for prompt optimization!"     
@@ -312,6 +313,7 @@ class BaseAgent(ABC):
                             else:
                                 pass
 
+        # TODO add hitl channel to propagate human tim offsets from managed agents to manager
         self.interrupt_start_time = time.time()
         while interrupted:
             agent_run_start_time = list(self.agent.get_state_history(config))[0].values.get('start_time', None) 

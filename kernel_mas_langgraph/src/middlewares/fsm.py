@@ -25,7 +25,7 @@ class FSMStateTypes(Enum):
     PARTITIONED = auto()
     COMBINED = auto()
 
-FSMCONFIG = {
+FSM_CONFIG_CCE = {
     "manager": {
         "transitions": {
             FSMStateTypes.CCE_INIT: {
@@ -145,6 +145,55 @@ FSMCONFIG = {
     }
 }
 
+FSM_CONFIG_TRITON = {
+    "optimizer_manager": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.PARTITIONED
+            },
+            FSMStateTypes.PARTITIONED: {
+                0: FSMStateTypes.PARTITIONED,
+                1: FSMStateTypes.OPTIMIZED
+            },
+            FSMStateTypes.OPTIMIZED: {
+                0: FSMStateTypes.OPTIMIZED,
+                1: FSMStateTypes.COMBINED
+            },
+            FSMStateTypes.COMBINED: {
+                0: FSMStateTypes.COMBINED,
+            }
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['partitioner'],
+            FSMStateTypes.PARTITIONED: ['optimizer'],
+            FSMStateTypes.OPTIMIZED: ['combiner'],
+            FSMStateTypes.COMBINED: ['final_answer']
+        }
+    },
+    "optimizer": {
+        "transitions": {
+            FSMStateTypes.INIT: {
+                0: FSMStateTypes.INIT,
+                1: FSMStateTypes.COMPILED,
+            },
+            FSMStateTypes.COMPILED: {
+                0: FSMStateTypes.COMPILED,
+                1: FSMStateTypes.TESTED,
+                -1: FSMStateTypes.INIT
+            },
+            FSMStateTypes.TESTED: {
+                0: FSMStateTypes.TESTED,
+                -2: FSMStateTypes.INIT
+            },
+        },
+        "valid_tools": {
+            FSMStateTypes.INIT: ['syntax_verifier', 'triton_language_search', 'file_load'],
+            FSMStateTypes.COMPILED: ['tester'],
+            FSMStateTypes.TESTED: ['debugger']
+        }
+    }
+}
 
 # can use hook_config in before model and after model middlewares to add conditional edges
 # Available: end, tools, model
@@ -158,9 +207,15 @@ class FSM(AgentMiddleware):
 
     state_schema=FSMState
 
-    def __init__(self, **kwargs):
+    def __init__(self, dsl: str, **kwargs):
 
         self.logger = AgentLogger()
+        if dsl == "triton":
+            self.fsm_config = FSM_CONFIG_TRITON
+        elif dsl == "cce":
+            self.fsm_config = FSM_CONFIG_CCE
+        else:
+            raise ValueError(f"Unknown dsl: {dsl}")
 
     def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any]:
         """Update states of agents before sending model requests"""
@@ -179,7 +234,7 @@ class FSM(AgentMiddleware):
         fsm_state_transition = state.get("fsm_state_transition", 0)
         fsm_state_steps = state.get("fsm_state_steps", -1)
 
-        agent_fsm_config = FSMCONFIG.get(agent, None)
+        agent_fsm_config = self.fsm_config.get(agent, None)
         if agent_fsm_config:
             agent_fsm_config_transitions = agent_fsm_config["transitions"][fsm_state]
             if not agent_fsm_config_transitions.get(fsm_state_transition, None):
@@ -207,7 +262,7 @@ class FSM(AgentMiddleware):
         agent = request.runtime.context["agent"]
         fsm_state = request.state['fsm_state']
         relevant_tools = request.tools
-        agent_fsm_config = FSMCONFIG.get(agent, None)
+        agent_fsm_config = self.fsm_config.get(agent, None)
         if agent_fsm_config:
             valid_tools = agent_fsm_config["valid_tools"][fsm_state]
             relevant_tools = list(filter(lambda x: x.name in valid_tools, request.tools))

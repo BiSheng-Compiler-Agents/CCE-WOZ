@@ -10,6 +10,9 @@ from pathlib import Path
 from jsonschema import validate
 from kernel_mas_langgraph import DATASET_PATH
 import shutil
+import inspect
+import triton
+import importlib
 
 logger = get_logger(__name__, enable_console=True)
 
@@ -28,8 +31,9 @@ def check_env() -> None:
         _ = os.environ['CANN_PATH']    
         _ = os.environ['SSH_USERNAME']
         _ = os.environ['SSH_PASSWORD']
+        _ = os.environ['REMOTE_ENV_BASH']
     except KeyError:
-        raise Exception('Please set SSH_HOSTIP, CANN_PATH, SSH_USERNAME, and SSH_PASSWORD in the .env file!')
+        raise Exception('Please set REMOTE_ENV_BASH, SSH_HOSTIP, CANN_PATH, SSH_USERNAME, and SSH_PASSWORD in the .env file!')
     
     # Check for ccec compiler
     ccec_path = shutil.which('ccec')
@@ -49,21 +53,29 @@ def check_env() -> None:
                 logger.info("Using the ccec in CCEC_PATH...")
 
     if ccec_not_found:
-        ccec_path = ""
-        condition = True
-        while condition:
-            if ccec_path != "":
-                print(f"Could not find ccec compiler in {ccec_path}! Please try again.")
-            user_path = input("Could not find ccec in PATH or CCEC_PATH. Enter the path to the ccec compiler:")
-            is_full_path = user_path.endswith("ccec")
-            if is_full_path:
-                ccec_path = user_path
-            else:
-                ccec_path = os.path.join(user_path, "ccec")
-            condition = not os.path.exists(ccec_path)
-        ccec_path = ccec_path.split('ccec')[0]
-        os.environ["PATH"] = ccec_path + ":" + os.environ["PATH"]
-        logger.info(f"Using the ccec in {ccec_path}...")
+        raise Exception('Could not find ccec compiler. Please provide its path in PATH or CCEC_PATH!')
+    
+
+    # Check for bishengir compiler
+    bishengir_path = shutil.which('bishengir-compile')
+    bishengir_not_found = True
+    if bishengir_path:
+        bishengir_not_found = False
+        logger.info("Using the bishengir in PATH...")
+    else:
+        if 'BISHENGIR_PATH' in os.environ:
+            bishengir_path = os.environ['BISHENGIR_PATH']
+            if not bishengir_path.endswith("bishengir-compile"):
+                bishengir_path = os.path.join(bishengir_path, 'bishengir-compile')
+            if os.path.exists(bishengir_path):
+                bishengir_path = bishengir_path.split('bishengir-compile')[0]
+                os.environ["PATH"] = bishengir_path + ":" + os.environ["PATH"]
+                bishengir_not_found = False
+                logger.info("Using the bishengir in BISHENGIR_PATH...")
+
+    if bishengir_not_found:
+        raise Exception('Could not find bishengir compiler. Please provide its path in PATH or BISHENGIR_PATH!')
+
     # Write/Overwrite new variables into the .env file
     with open(env_file, 'r') as f:
         existing_lines = f.readlines()
@@ -152,4 +164,25 @@ def read_kernel(kernel_path: str) -> Tuple[str, str]:
     else:
         raise Exception(f"Could not find the specified kernel file in {complete_path}.")
     
+    # TODO
+    # kernel_arguments that are arrays must have ptr in their names otherwise they will be treated as scalar in syntax verifier
+    # Rules in input triton kernels:
+    # 1- arrays must have ptr in their names
+    if ext == '.py':
+        kernel_module = os.path.basename(kernel_path).split('.')[0]
+        spec = importlib.util.spec_from_file_location("temp_mod", os.path.join(DATASET_PATH, kernel_path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        kernels_list = list(filter(lambda x: isinstance(x[1], triton.JITFunction), inspect.getmembers(module)))
+        if len(kernels_list) != 1:
+            raise Exception(f"Found zero or more than one jitted kernel in {kernel_module}!")
+        kernel = kernels_list[0][1]
+        previous_const_expre = False
+        for param in kernel.params:
+            is_constexpr = param.is_constexpr
+            if previous_const_expre and not is_constexpr:
+                raise ValueError("All tl.constexpr variables must be after non tl.constepxr variables!")
+            if is_constexpr:
+                previous_const_expre = True
+            
     return kernel_code, ext

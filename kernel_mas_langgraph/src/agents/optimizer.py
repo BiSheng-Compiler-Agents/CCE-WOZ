@@ -23,7 +23,7 @@ from langchain.tools import InjectedToolCallId
 from typing import Annotated
 from pydantic import BaseModel, Field
 import os 
-from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 import json
@@ -33,7 +33,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    cce_code: str = Field(..., description="The cce kernel to be optimized.")
+    code: str = Field(..., description="The kernel to be optimized. This could be the name of the file containing the kernel as well.")
 
 class Optimizer(BaseAgent):
     def __init__(self,
@@ -72,18 +72,19 @@ class Optimizer(BaseAgent):
             )
         
         self.partition = kwargs.get('partition', False)
-   
+        self.dsl = kwargs.get('dsl', 'cce')
+
     @property
     def agent_call(self):
         @tool(name_or_callable="optimizer", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
-            """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
+        def wrapped_agent_call(task: str, code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+            """This agent is specialized in optimizing kernel codes. Accepts kernel codes as input and optimizes them.
 
             """
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
@@ -99,11 +100,29 @@ class Optimizer(BaseAgent):
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            file_name = f'{kernel_name}_partition_{partition_number}_optimizer.cce' \
+            file_extension = 'py' if self.dsl == 'triton' else 'cce'
+            file_name = f'{kernel_name}_partition_{partition_number}_optimizer.{file_extension}' \
             if self.partition else \
-                f'{kernel_name}_optimizer.cce'
-            cce_file = os.path.join(output_dir, file_name)
-            user_message = f'Task:\n{task}\nCCE code/file:\n{cce_code}'
+                f'{kernel_name}_optimizer.{file_extension}'
+            kernel_file = os.path.join(output_dir, file_name)
+            if self.resume and os.path.isfile(kernel_file):
+                with open(kernel_file, 'r') as f:
+                    final_answer = f.read()
+                partition_number += 1
+                is_final_answer = True
+                self.logger.log_final_answer(final_answer, self.agent.name)
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "partition_number": partition_number,
+                    "is_final_answer": is_final_answer if not self.partition else False,
+                    "fsm_state_transition": 1 if partition_number == total_partitions and self.partition else 0
+                    })
+            user_message = f'Task:\n{task}\nKernel code/file:\n{code}'
             context={
                 "agent": "optimizer",
                 "recursion_limit": self.recursion_limit,
@@ -140,7 +159,7 @@ class Optimizer(BaseAgent):
             final_answer = result["messages"][-1].content
             is_final_answer = result.get("is_final_answer", False)
             if is_final_answer:
-                with open(cce_file, 'w') as f:
+                with open(kernel_file, 'w') as f:
                     f.write(final_answer)
                 partition_number += 1
             self.logger.log_final_answer(final_answer, self.agent.name)

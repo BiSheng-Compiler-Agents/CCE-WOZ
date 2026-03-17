@@ -1,11 +1,15 @@
 {
-    "config": "optimize_fsm_partition_all_hitl",
+    "config": "triton2triton/optimize_fsm_hitl",
     "kernels": [
-        "unknown_fused_softmax/unknown_fused_softmax_kernel.py"
+        "Triton_kernels/fused_softmax/fused_softmax_kernel.py"
     ],
     "repeat": 4,
     "metric": "pass",
-    "experiment": "unknown_fused_softmax",
+    "experiment": "test",
     "prohibited_kernels": [],
-    "ccec_path": "/home/s00929845/llvm-project/build/bin"
+    "resume": false,
+    "dsl": "triton",
+    "ccec_path": "/home/s00929845/llvm-project/build/bin",
+    "bishengir_path": "/home/s00929845/AscendNPU-IR/build/bin"
+
 }

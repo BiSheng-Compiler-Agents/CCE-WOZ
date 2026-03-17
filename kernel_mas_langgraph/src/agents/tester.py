@@ -24,8 +24,8 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 import os
 import tempfile
-from kernel_mas_langgraph import OUTPUT_PATH
-from kernel_mas_langgraph.src.tools import CorrectnessTool, CCECTool
+from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
+from kernel_mas_langgraph.src.tools import CCEFinalAnswerTool, TritonFinalAnswerTool
 import shutil
 import re
 from langgraph.errors import GraphRecursionError
@@ -36,7 +36,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    cce_code: str = Field(..., description="The cce kernel to be tested.")
+    code: str = Field(..., description="The kernel to be tested.")
     grid_dim: int = Field(default=1, description="The number of blocks to use when launching the cce kernel.")
     inputs_size: int = Field(default=64, description="The size of inputs to test the cce kernel with.")
 
@@ -78,18 +78,27 @@ class Tester(BaseAgent):
         
         self.gpp_flags = kwargs.get('gpp_flags', None)
         self.cce_flags = kwargs.get('cce_flags', None)
+        self.bishengir_flags = kwargs.get('bishengir_flags', None)
+        self.dsl = kwargs.get('dsl', 'cce')
+        self._register_verifiers()
+
+    def _register_verifiers(self):
+        if self.dsl == 'cce':
+            self.verifier = CCEFinalAnswerTool(self.kernel_path, self.experiment, self.cce_flags, self.gpp_flags, True)
+        elif self.dsl == 'triton':
+            self.verifier = TritonFinalAnswerTool(self.kernel_path, self.experiment, self.bishengir_flags, True)
 
     @property
     def agent_call(self):
         @tool(name_or_callable="tester", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, cce_code: str, grid_dim: int, inputs_size: int, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+        def wrapped_agent_call(task: str, code: str, grid_dim: int, inputs_size: int, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """This agent is specialized in testing cce kernels. Accepts CCE codes as input and tests them.
 
             """
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
@@ -98,46 +107,29 @@ class Tester(BaseAgent):
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            host_file_name = f'{kernel_name}_partition_{partition_number}_{agent}_host.cpp'
+            keyword = 'cuda' if self.dsl == 'triton' else 'ascend'
+            file_extension = 'py' if self.dsl == 'triton' else 'cpp'
+            host_file_name = f'{kernel_name}_partition_{partition_number}_{agent}_{keyword}_host.{file_extension}'
             host_file = os.path.join(output_dir, host_file_name)
 
-            match = re.search(r"__VEC_SCOPE__", cce_code)
+            match = re.search(r"__VEC_SCOPE__", code)
             simplified = False
-            if not match:
+            if not match and self.dsl == 'cce':
                 simplified = True
 
             # check if debugger's cce code is correct and skip tester. Should not be a simplified kernel. 
             if agent == "debugger" and not simplified:
                 # write cce kernel into a temp directory
                 manager_agent = runtime.context["manager_agent"]
-                host_file_name = f'{kernel_name}_partition_{partition_number}_{manager_agent}_host.cpp'
-                host_file = os.path.join(output_dir, host_file_name)
-                temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
-                test_file = os.path.join(temp_path, f'{kernel_name}.cce') # MUST be kernel_name.cce!
-                with open(test_file, 'w') as f:
-                    f.write(cce_code)
-                if not os.path.exists(host_file):
-                    raise FileNotFoundError(f'File not found: {host_file}. Optimizer TESTING state must have failed.')
-                shutil.copy(host_file, temp_path)
+                status, _ = self.verifier.verify(code, partition_number, agent, manager_agent)
 
-                # compile cce code
-                _ = CCECTool.compile(test_file, **(self.cce_flags or {}))
-
-                # verify correctness
-                _, correctness_result = CorrectnessTool.verify(host_file_name,
-                                       temp_path,
-                                       self.experiment,
-                                       False,
-                                       **(self.gpp_flags or {}))
-                 # cleanup
-                shutil.rmtree(temp_path)
                 # The cce code is correct. Tested with host code saved from optimizers TESTING state
-                if correctness_result['status']:
-                    self.logger.log_final_answer(f"Debugger code is correct:\n{cce_code}", self.agent.name)
+                if status:
+                    self.logger.log_final_answer(f"Debugger code is correct:\n{code}", self.agent.name)
                     return Command(update={
                         "messages": [
                             ToolMessage(
-                                content=cce_code,
+                                content=code,
                                 tool_call_id=tool_call_id
                                 )
                             ],
@@ -146,10 +138,11 @@ class Tester(BaseAgent):
                 
             # write cce kernel into a file to be used later by correctness verifier tool
             temp_path = tempfile.mkdtemp(prefix="tester_", dir="/tmp")
-            test_file = os.path.join(temp_path, 'cce_kernel_test.cce')
+            file_extension = 'py' if self.dsl == 'triton' else 'cce'
+            test_file = os.path.join(temp_path, f'kernel_test.{file_extension}')
             with open(test_file, 'w') as f:
-                f.write(cce_code)
-            user_message = f'Task:\n{task}\nCCE code to be tested:\n{cce_code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
+                f.write(code)
+            user_message = f'Task:\n{task}\nKernel code to be tested:\n{code}\nInput sizes: {inputs_size}\nGrid dim value: {grid_dim}'
             context={
                 "agent": "tester",
                 "partition_number": partition_number,
@@ -199,11 +192,11 @@ class Tester(BaseAgent):
                     f.write(host_code)
 
             if test_correct and agent in ["optimizer", "translator"]:
-                self.logger.log_final_answer(f"{agent} code is correct:\n{cce_code}", self.agent.name)
+                self.logger.log_final_answer(f"{agent} code is correct:\n{code}", self.agent.name)
                 return Command(update={
                     "messages": [
                         ToolMessage(
-                            content=cce_code,
+                            content=code,
                             tool_call_id=tool_call_id
                             )
                         ],

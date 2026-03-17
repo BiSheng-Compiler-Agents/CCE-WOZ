@@ -1,3 +1,0 @@
-        for (uint64_t i = 0; i < elements_to_load; i++) {
-            row_ub[i] = input_ptr[row_start_ptr + i];
-        }

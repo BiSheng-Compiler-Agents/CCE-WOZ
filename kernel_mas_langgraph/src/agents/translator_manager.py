@@ -23,7 +23,7 @@ from langchain.tools import InjectedToolCallId
 from typing import Annotated
 from pydantic import BaseModel, Field
 import os
-from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langchain_core.runnables import RunnableConfig
@@ -80,7 +80,7 @@ class TranslatorManager(BaseAgent):
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
@@ -89,6 +89,20 @@ class TranslatorManager(BaseAgent):
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
             file_name = f'{kernel_name}_translator_manager.cce'
             cce_file = os.path.join(output_dir, file_name)
+            if self.resume and os.path.isfile(cce_file):
+                with open(cce_file, 'r') as f:
+                    final_answer = f.read()
+                is_final_answer = True
+                self.logger.log_final_answer(final_answer, self.agent.name)
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "fsm_state_transition": 1 if is_final_answer else 0
+                    })
             user_message = f'Task:\n{task}\nTriton code:\n{triton_code}'
             context={
                 "agent": "translator_manager",

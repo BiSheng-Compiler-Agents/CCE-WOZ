@@ -17,10 +17,15 @@ from pydantic import BaseModel, Field
 from langchain.messages import ToolMessage
 from typing import * 
 from langchain.tools import ToolRuntime
+from tree_sitter import Parser, Query, QueryCursor, Language
+import tree_sitter_python
+
+class NoArgs(BaseModel):
+    pass
 
 logger = get_logger(__name__, enable_console=True)
 
-class CombinerTool(BaseTool):
+class CCECombinerTool(BaseTool):
     def __init__(self,
                  experiment: str,
                  kernel_path: str,
@@ -237,7 +242,144 @@ class CombinerTool(BaseTool):
     
     @property
     def tool_call(self):
-        @tool(name_or_callable='combiner')
+        @tool(name_or_callable='combiner', args_schema=NoArgs)
+        def wrapped_tool_call(runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+            """
+            This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
+
+            """
+            agent = runtime.context["agent"]
+            status, message = self._combine(agent)
+
+            # Must wrap message with ToolMessage when using Command
+            if status:
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=message,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "fsm_state_transition": 1,
+                    })
+            
+            return message
+        return wrapped_tool_call
+    
+class TritonCombinerTool(BaseTool):
+    def __init__(self,
+                 experiment: str,
+                 kernel_path: str,
+                 **kwargs
+                 ):
+            self.kernel_path = kernel_path
+            self.experiment = experiment
+
+    def _combine_optimized_partitions(self):
+        kernel_name = os.path.basename(self.kernel_path).split('.')[0]
+        kernel_path = os.path.dirname(self.kernel_path)
+        path = os.path.join(OUTPUT_PATH, self.experiment, kernel_path)
+        optimizer_file_names = f'{kernel_name}_partition_*_optimizer.py' 
+        with open(os.path.join(DATASET_PATH, self.kernel_path), 'r') as f:
+            original_kernel = f.read()
+    
+        metadata_file = 'metadata_optimizer_manager.json'
+        if not os.path.isfile(os.path.join(path, metadata_file)):
+            message = dedent(f'''
+                    Could not find metadata file for partitions!
+                    Make sure to call the `partitioner` tool first, then vectorize each partition using `optimizer` agent before calling `combiner` tool!
+                    ''')
+
+            return False, message 
+        
+        with open(os.path.join(path, metadata_file), 'r') as f:
+            metadata = json.load(f)
+        
+        optimized_partition_files = sorted(glob.glob(os.path.join(path, optimizer_file_names)))
+
+        if not optimized_partition_files:
+            message = dedent(f'''
+                    Could not find any optimized partition!
+                    Make sure to optimize each partition using `optimizer` agent before calling `combiner` tool!     
+                    ''')
+
+            return False, message 
+        
+        if len(metadata) != len(optimized_partition_files):
+            message = dedent(f'''
+                    The number of optimized partitions does not match the total number of partitions that need to be optimized!
+                    Make sure to optimize all partitions using `optimizer` agent before calling `combiner` tool!      
+                    ''')
+
+            return False, message 
+        
+        optimized_code = bytes(original_kernel, "utf-8")
+        offset = 0
+        for i, (f, (k, m)) in enumerate(zip(optimized_partition_files, metadata.items())):
+            startbyte = m.get('startbyte') + offset
+            endbyte = m.get('endbyte') + offset
+            with open(os.path.join(path, f), 'r') as f:
+                optimized_partition_code = f.read()
+
+            language = Language(tree_sitter_python.language())
+            optimized_partition_code_bytes = bytes(optimized_partition_code, "utf-8")
+            tree = Parser(language).parse(optimized_partition_code_bytes)
+            query_text = b"""
+            (
+                decorated_definition
+                    (decorator) @function.decorator
+                    (
+                        function_definition
+                            (identifier) @function.name 
+                            (parameters) @function.parameters
+                            (block) @function.body
+                    ) @function
+                    (#eq? @function.decorator "@triton.jit")
+            )
+
+            """
+            query = Query(language, query_text)
+            cursor = QueryCursor(query)
+            patterns = cursor.captures(tree.root_node)
+            if not patterns:
+                raise Exception(f"Could not find any jitted triton kernel in {f}!")
+            if len(patterns['function.body']) != 1:
+                raise Exception(f"Found zero or more than one jitted triton kernel in {f}!")
+
+            # extract function body 
+            function_body = textwrap.dedent(patterns['function.body'][0].text.decode())
+            before_partition = optimized_code[:startbyte]
+            partition = optimized_code[startbyte:endbyte]
+            partition_lines = partition.splitlines()
+            after_partition = optimized_code[endbyte:]
+
+            if len(partition_lines) > 1:
+                indent = len(partition_lines[1]) - len(partition_lines[1].lstrip())
+            else:
+                indent = len(partition_lines[0]) - len(partition_lines[0].lstrip())
+
+            # Add indentation to function body code
+            prefix = " " * indent
+            function_body_indented = textwrap.indent(function_body, prefix)
+            function_body_indented_bytes = bytes(function_body_indented, "utf-8")
+            len_before_insertion = len(optimized_code)
+            optimized_code = before_partition + b'\n' + function_body_indented_bytes + after_partition
+            len_after_insertion = len(optimized_code)
+            offset += len_after_insertion - len_before_insertion
+
+        return True, optimized_code.decode()
+    
+    def _combine(self, agent: str):
+        if agent == "optimizer_manager":
+            status, message = self._combine_optimized_partitions()
+        else:
+            raise ValueError(f"Unknown agent {agent} is using combiner tool!")
+        
+        return status, message
+    
+    @property
+    def tool_call(self):
+        @tool(name_or_callable='combiner', args_schema=NoArgs)
         def wrapped_tool_call(runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """
             This is a tool that combines the vectorized partitions and replaces them in the scalar cce kernel.
@@ -263,6 +405,6 @@ class CombinerTool(BaseTool):
 
 if __name__ == "__main__":
       
-    combinator = CombinerTool(kernel_path='unknown_fused_softmax/unknown_fused_softmax_kernel.py', experiment='unknown_fused_softmax_0')
-    _, code = combinator._combine(agent='translator_manager')
+    combinator = TritonCombinerTool(kernel_path='Triton_kernels/fused_softmax/fused_softmax_kernel.py', experiment='test_3')
+    _, code = combinator._combine(agent='optimizer_manager')
     print(code)

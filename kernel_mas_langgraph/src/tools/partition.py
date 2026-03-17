@@ -11,7 +11,7 @@ import logging
 import textwrap
 import shutil
 from kernel_mas_langgraph.src.utils import get_logger
-from kernel_mas_langgraph import KERNEL_PATH, OUTPUT_PATH
+from kernel_mas_langgraph import LIB_PATH, OUTPUT_PATH
 import json
 import numpy as np
 from collections import deque
@@ -316,7 +316,7 @@ class PartitionTool(BaseTool):
                 command.extend(['-I', inc])
         if custom_includes is not None:
             for cinc in custom_includes:
-                cinc_path = os.path.join(KERNEL_PATH, cinc)
+                cinc_path = os.path.join(LIB_PATH, cinc)
                 with open(cinc_path, 'r') as f:
                     custom_code = f.read()
                 cce_code += custom_code + "\n"
@@ -621,7 +621,7 @@ if __name__ == "__main__":
     from argparse import ArgumentParser
     from kernel_mas_langgraph import DATASET_PATH
     parser = ArgumentParser()
-    parser.add_argument('--kernel', required=False, default="unknown_fused_softmax/unknown_fused_softmax_kernel.py", type=str, help="Path to the cce kernel source code to partition.")
+    parser.add_argument('--kernel', required=False, default="unknown_fused_softmax/unknown_fused_softmax_kernel_translator.cce", type=str, help="Path to the cce kernel source code to partition.")
     args = parser.parse_args()
 
     cce_flags = {
@@ -646,14 +646,14 @@ if __name__ == "__main__":
     with open(os.path.join(DATASET_PATH, args.kernel), 'r') as f:
         kernel = f.read()
 
-    tsp.print_sexp(kernel)
-    partitions = tsp._partition(kernel, agent='translator_manager')
-    print(partitions)
-    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
-    # partitioner = PartitionTool(compiler_options=cce_flags, cover_mode='max', kfold=1,
-    #                             kernel_path=args.kernel,
-    #                             min_size=1,
-    #                             experiment='test3')
-    # _, partitions = partitioner._run_partition(kernel)
+    # tsp.print_sexp(kernel)
+    # partitions = tsp._partition(kernel, agent='translator_manager')
     # print(partitions)
+    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + ":" + os.environ["PATH"]
+    partitioner = PartitionTool(compiler_options=cce_flags, cover_mode='max', kfold=2,
+                                kernel_path=args.kernel,
+                                min_size=1,
+                                experiment='test3')
+    _, partitions = partitioner._run_partition(kernel, agent='optimizer_manager')
+    print(partitions)
     

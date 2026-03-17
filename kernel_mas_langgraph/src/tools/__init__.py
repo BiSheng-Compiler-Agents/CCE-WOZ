@@ -1,19 +1,22 @@
 from .base import BaseTool
-from .syntax_verifier import CCECTool
-from .constructor import ConstructorTool
-from .correctness_verifier import CorrectnessTool
+from .syntax_verifier import CCECTool, BishengIRTool
+from .constructor import AscendHostConstructorTool, CudaHostConstructorTool
+from .correctness_verifier import CCECorrectnessTool, TritonCorrectnessTool
 from .fileio import FileLoadTool, FileSaveTool
 from .rag import ExampleRetrieverTool, InstructionRetrieverTool, HostRetrieverTool
 from .partition import TSPTool, PartitionTool
-from .combiner import CombinerTool
-from .final_answer import FinalAnswerTool
+from .combiner import CCECombinerTool, TritonCombinerTool
+from .final_answer import CCEFinalAnswerTool, TritonFinalAnswerTool
 from .web_search import TritonLanguageTool
 
 __all__ = [
     'BaseTool',
+    'BishengIRTool',
     'CCECTool',
-    'ConstructorTool',
-    'CorrectnessTool',
+    'AscendHostConstructorTool',
+    'CudaHostConstructorTool',
+    'CCECorrectnessTool',
+    'TritonCorrectnessTool',
     'FileLoadTool',
     'FileSaveTool',
     'ExampleRetrieverTool',
@@ -21,7 +24,9 @@ __all__ = [
     'HostRetrieverTool',
     'TSPTool',
     'PartitionTool',
-    'CombinerTool',
-    'FinalAnswerTool',
+    'CCECombinerTool',
+    'TritonCombinerTool',
+    'CCEFinalAnswerTool',
+    'TritonFinalAnswerTool',
     'TritonLanguageTool'
 ]

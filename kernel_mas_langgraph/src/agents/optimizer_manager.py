@@ -23,7 +23,7 @@ from langchain.tools import InjectedToolCallId
 from typing import Annotated
 from pydantic import BaseModel, Field
 import os
-from kernel_mas_langgraph import OUTPUT_PATH
+from kernel_mas_langgraph import OUTPUT_PATH, RECURSION_LIMIT
 from langgraph.errors import GraphRecursionError
 from kernel_mas_langgraph.src.utils import TaskFailedError
 from langchain_core.runnables import RunnableConfig
@@ -32,7 +32,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    cce_code: str = Field(..., description="The cce kernel to be optimized.")
+    code: str = Field(..., description="The kernel to be optimized.")
 
 class OptimizerManager(BaseAgent):
     def __init__(self,
@@ -69,27 +69,44 @@ class OptimizerManager(BaseAgent):
             cache=cache,
             **kwargs
             )
-   
+        
+        self.dsl = kwargs.get('dsl', 'cce')
+
     @property
     def agent_call(self):
         @tool(name_or_callable="optimizer_manager", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+        def wrapped_agent_call(task: str, code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
             """This agent is specialized in optimizing cce kernel codes. Accepts CCE codes as input and optimizes them.
 
             """
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            file_name = f'{kernel_name}_optimizer_manager.cce'
+            file_extension = 'py' if self.dsl == 'triton' else 'cce'
+            file_name = f'{kernel_name}_optimizer_manager.{file_extension}'
             cce_file = os.path.join(output_dir, file_name)
-            user_message = f'Task:\n{task}\nCCE code:\n{cce_code}'
+            if self.resume and os.path.isfile(cce_file):
+                with open(cce_file, 'r') as f:
+                    final_answer = f.read()
+                is_final_answer = True
+                self.logger.log_final_answer(final_answer, self.agent.name)
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=final_answer,
+                            tool_call_id=tool_call_id
+                            )
+                        ],
+                    "is_final_answer": is_final_answer,
+                    })
+            user_message = f'Task:\n{task}\nKernel code:\n{code}'
             context={
                 "agent": "optimizer_manager",
                 "recursion_limit": self.recursion_limit,

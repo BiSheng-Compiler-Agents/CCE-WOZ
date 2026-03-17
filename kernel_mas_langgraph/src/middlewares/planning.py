@@ -87,7 +87,7 @@ class Planning(AgentMiddleware):
 if __name__ == "__main__":
 
     from kernel_mas_langgraph.src.tools import CombinerTool, CCECTool
-    planner = Planning(planning_interval=10, prompt_file="optimize_fsm/optimizer_manager")
+    planner = Planning(planning_interval=10, prompt_file="triton2triton/optimize_fsm_partition/optimizer_manager")
     combiner = CombinerTool(experiment="test", kernel_path="test")
     # compiler = CCECTool({})
     update_plan_post_messages = planner._populate_template(planner.prompt_templates["planning"]["update_plan_post_messages"],

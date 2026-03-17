@@ -17,7 +17,7 @@ from argparse import ArgumentParser
 import json
 from phoenix.otel import register
 from opentelemetry import trace
-from kernel_mas_langgraph import DATASET_PATH, CONFIG_PATH
+from kernel_mas_langgraph import DATASET_PATH, CONFIG_PATH, RECURSION_LIMIT
 import logging
 from jinja2 import Template
 from pathlib import Path
@@ -72,7 +72,7 @@ def main(args):
     tracer = trace.get_tracer(__name__)
 
     # Update RAG database:
-    update_agents_db(args.prohibited_kernels)
+    update_agents_db(args.prohibited_kernels, args.dsl)
 
     # Create MAS
     factory = AgentFactory()
@@ -88,7 +88,7 @@ def main(args):
     logger.info('Content of user prompt to the core agent:')
     logger.info(user_prompt)
     logger.info('Running agent...')   
-    config: RunnableConfig = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": str(uuid.uuid4())}}
     # If the subagents don't call any tools the run is terminated.
     # Any channel in agent states need to get a value in runtime or they won't exist.
     # Only channels in input_schema of agents will be updated in runtime and nothing else. Even if we provide them!
@@ -114,6 +114,8 @@ if __name__ == "__main__":
     parser.add_argument('--config', required=True, type=str, help="Name of the config file in configs folder to use for the translation.")
     parser.add_argument('--kernel_path', required=True, type=str, help="Path to the Triton kernel source code in the datasets folder (e.g. Triton_kernels/vector-add_kernel.py).")
     parser.add_argument('--experiment', required=True, type=str, help="Name of the experiment.")
+    parser.add_argument('--dsl', required=True, type=str, help="Target dsl.")
+    parser.add_argument('--resume', action='store_true', help="Resume an unfinished run of a kernel")
     parser.add_argument('--prohibited_kernels', nargs='*', type=str, default=[], help="List of prohibited kernels to not include in RAG databases.")
     args = parser.parse_args()
 

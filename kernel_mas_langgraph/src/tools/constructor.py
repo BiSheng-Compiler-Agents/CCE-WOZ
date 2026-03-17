@@ -8,10 +8,12 @@ import re
 import itertools
 from langchain.tools import tool
 from kernel_mas_langgraph.src.tools import BaseTool
+from tree_sitter import Parser, Query, QueryCursor, Language
+import tree_sitter_python
 
 logger = get_logger(__name__, enable_console=True)
 
-class ConstructorTool(BaseTool):
+class AscendHostConstructorTool(BaseTool):
     def __init__(self,
                  kernel_path: str,
                  epsilon: float = 1e-1,
@@ -612,120 +614,422 @@ class ConstructorTool(BaseTool):
         return wrapped_tool_call
     
 
+class CudaHostConstructorTool(BaseTool):
+    def __init__(self,
+                 kernel_path: str,
+                 epsilon: float = 1e-1,
+                 ):
+
+        self.kernel_file_name = os.path.basename(kernel_path).split('.')[0]
+        self.epsilon = epsilon
+
+    def _extract_kernel_arg_name(self, arg: str) -> str:
+        arg = re.sub(r'\s+', ' ', arg)  
+        token = re.split(r':\s*[A-Za-z0-9_\.]*', arg.strip())[0]
+        return token
+    
+    def _extract_initialize_function(self):
+        language = Language(tree_sitter_python.language())
+        code_bytes = bytes(self.host_code, "utf-8")
+        tree = Parser(language).parse(code_bytes)
+        query_text = b"""
+        (
+            function_definition
+                (identifier) @function.name 
+                (parameters) @function.parameters
+                (
+                    block
+                        (return_statement) @function.returns 
+                )
+                (#eq? @function.name "initialize")
+        ) @function
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        if not patterns:
+            message = dedent('''
+                            The host code is expected to contain a initialize function like:
+                            def initialize():
+                                /* function body to define variables and initialize inputs */
+                                return /* variables to return */
+                            ''')
+            raise Exception(message)
+
+        returns_node = patterns['function.returns'][0]
+        function_node = patterns['function'][0]
+        returns_list = []
+        for child in returns_node.children:
+            if child.type in ['expression_list', 'tuple']:
+                for child2 in child.children:
+                    if child2.type in ["call", "identifier"]:
+                        returns_list += [code_bytes[child2.start_byte:child2.end_byte].decode()]
+            elif child.type in ["call", "identifier"]:
+                returns_list += [code_bytes[child.start_byte:child.end_byte].decode()]
+
+        function_str = code_bytes[function_node.byte_range[0]:function_node.byte_range[1]].decode()
+
+        return returns_list, returns_node.byte_range, function_str
+    
+    def _extract_reference_function(self):
+        language = Language(tree_sitter_python.language())
+        code_bytes = bytes(self.host_code, "utf-8")
+        tree = Parser(language).parse(code_bytes)
+        query_text = b"""
+        (
+            function_definition
+                (identifier) @function.name 
+                (parameters) @function.parameters
+                (#eq? @function.name "cpu_reference")
+        ) @function
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        if not patterns:
+            message = dedent('''
+                            The host code is expected to contain a cpu reference function like:
+                            def cpu_reference(/* inputs in the same order as initialize() function return variables */):
+                                /* function body to initialize outputs */                
+                            ''')
+            raise Exception(message)
+
+        args_node = patterns['function.parameters'][0]
+        function_node = patterns['function'][0] 
+        args_list = []
+        for child in args_node.children:
+            if child.type == 'typed_parameter':
+                for child2 in child.children:
+                    if child2.type == "identifier":
+                        args_list += [code_bytes[child2.start_byte:child2.end_byte].decode()]
+            elif child.type == "identifier":
+                args_list += [code_bytes[child.start_byte:child.end_byte].decode()]
+
+        function_str = code_bytes[function_node.byte_range[0]:function_node.byte_range[1]].decode()
+
+        return args_list, args_node.byte_range, function_str
+    
+    def _extract_kernel_function(self):
+        language = Language(tree_sitter_python.language())
+        code_bytes = bytes(self.triton_code, "utf-8")
+        tree = Parser(language).parse(code_bytes)
+        query_text = b"""
+        (
+            decorated_definition
+                (decorator) @function.decorator
+                (
+                    function_definition
+                        (identifier) @function.name 
+                        (parameters) @function.parameters
+                ) @function
+                (#eq? @function.decorator "@triton.jit")
+        )
+
+        """
+        query = Query(language, query_text)
+        cursor = QueryCursor(query)
+        patterns = cursor.captures(tree.root_node)
+        if not patterns:
+            raise Exception("Could not locate any triton function!")
+
+        args_node = patterns['function.parameters'][0]
+        function_name_node = patterns['function.name'][0]
+        args_list = []
+        for child in args_node.children:
+            if child.type == 'typed_parameter':
+                for child2 in child.children:
+                    if child2.type == "identifier":
+                        args_list += [code_bytes[child2.start_byte:child2.end_byte].decode()]
+            elif child.type == "identifier":
+                args_list += [code_bytes[child.start_byte:child.end_byte].decode()]
+
+        return args_list, args_node.byte_range, function_name_node.text.decode() 
+
+    def _check_cpu_reference_function(self, return_vars):
+        input_args, args_byte_range, _ = self._extract_reference_function()
+
+        new_vars = []
+        missing = []
+        for kn in return_vars:
+            if kn in input_args:
+                new_vars.append(kn)
+            else:
+                missing.append(kn)
+
+        if missing:
+            raise Exception(
+                "The following return variables in initialize() function could not be found in input arguments of cpu_reference() function:"
+                + ", ".join(missing)
+            )
+        if len(input_args) != len(return_vars):
+            message = dedent(f'''
+            Count mismatch: initialize function has {len(return_vars)} returned variables but cpu_reference has {len(input_args)} arguments.
+            ''')
+            raise Exception(message)
+
+        # Reorder cpu_reference inputs
+        new_vars_str = '(' + ', '.join(new_vars) + ')'
+        code_bytes = bytes(self.host_code, "utf-8")
+        rebuilt = bytes(new_vars_str, "utf-8")              
+        rebuilt_bytes = code_bytes[:args_byte_range[0]] + rebuilt + code_bytes[args_byte_range[1]:]
+        self.host_code = rebuilt_bytes.decode()
+        _, _, reference_function = self._extract_reference_function()
+
+        return reference_function
+
+    def _check_init_function(self):
+        init_returns, return_range, init_function = self._extract_initialize_function()
+        kernel_args, _, _ = self._extract_kernel_function()
+
+        new_vars = []
+        missing = []
+        for kn in kernel_args:
+            if kn in init_returns:
+                new_vars.append(kn)
+            else:
+                missing.append(kn)
+
+        if missing:
+            raise Exception(
+                "The following kernel arguments were not found among initialize() return variables: "
+                + ", ".join(missing)
+            )
+
+        # Ensure counts match exactly
+        if len(kernel_args) != len(init_returns):
+            raise Exception(
+                f"Count mismatch: kernel has {len(kernel_args)} args but initialize() returns {len(init_returns)} values."
+            )
+
+        new_vars_str  = "return " + ", ".join(new_vars) + '\n'
+        code_bytes = bytes(self.host_code, "utf-8")
+        rebuilt = bytes(new_vars_str, "utf-8")              
+        rebuilt_bytes = code_bytes[:return_range[0]] + rebuilt + code_bytes[return_range[1]:]
+        self.host_code = rebuilt_bytes.decode()
+
+        init_returns, _, init_function = self._extract_initialize_function()
+
+        return init_function, init_returns
+
+    def _construct_main_function(self, return_vars_list):
+        _, _, kernel_name = self._extract_kernel_function()
+        return_vars = ', '.join(return_vars_list)
+        return_vars_copy_list = [f'{arg}_copy' for arg in return_vars_list]
+        return_vars_copy = ', '.join(return_vars_copy_list)
+
+        copy_vars = ""
+        for arg in return_vars_list:
+            copy_vars += dedent(f'''
+                                {arg}_copy = make_copy({arg})''')
+        copy_vars = '\n'.join([' ' * 12 + l for l in copy_vars.splitlines()]) 
+
+        verifies = ""
+        for arg in return_vars_list:
+            verifies += dedent(f'''
+                                if not verify({arg}, {arg}_copy):
+                                    raise MisMatchError("Mismatch in {arg}!")''')
+        verifies = '\n'.join([' ' * 12 + l for l in verifies.splitlines()])
+
+        main_function = dedent(f'''
+        def main():        
+            # Initialize kernel inputs
+            {return_vars} = initialize()
+
+            # Create empty copy of kernel inputs
+            {copy_vars}
+
+            # Run kernel on cuda device
+            run_kernel({return_vars})
+
+            # update kernel inputs in cpu
+            cpu_reference({return_vars_copy})
+
+            torch.cuda.synchronize()
+
+            # Verify results
+            {verifies}
+
+            print("✅ Everything matches!\\n")
+
+        if __name__ == "__main__":
+            main()
+        ''')
+
+        return main_function
+
+    def _construct_imports(self):
+        _, _, kernel_name = self._extract_kernel_function()
+        kernel_import = f'from {self.kernel_file_name} import run_kernel'
+        define_epsilon = f'EPSILON={self.epsilon}'
+        includes = dedent(f'''
+        import torch
+        import triton
+        import sys
+        {kernel_import}
+        ''')
+
+        defines = f'{define_epsilon}\n'
+        
+        # Extract tester imports
+        debugger_includes = re.findall(r'^\s*import\s+.+', self.host_code, re.MULTILINE)
+        if debugger_includes:
+            includes += '\n'.join([i.strip() for i in debugger_includes]) + '\n'
+
+        # match = re.search(r'^\s*GRID_DIM\s*=\s*.+', self.host_code, re.MULTILINE)
+        # if not match:
+        #     message = dedent(f'''
+        #         Could not find `GRID_DIM` in your host code! Please specify it as a global variable.  
+        #         ''').strip()
+        #     raise Exception(message)
+        
+        # defines += match.group(0) + '\n'
+
+        predefined_functions = dedent(r'''
+        class MisMatchError(AssertionError):
+            pass
+                                      
+        def verify_tensors(output: torch.Tensor, expected: torch.Tensor):
+            if output.shape != expected.shape:
+                raise ValueError(f"Shape mismatch: {output.shape} vs {expected.shape}")
+            
+            diff = torch.abs(output - expected)
+            tol_mask = diff <= EPSILON 
+            mismatches = (~tol_mask).nonzero(as_tuple=False)
+            
+            if mismatches.numel() == 0:
+                return True
+            
+            for idx in mismatches:
+                i = tuple(idx.tolist())
+                print(f"Mismatch at index {i}: output={output[i]}, expected={expected[i]}", file=sys.stderr)
+                break
+            
+            return False
+
+        def verify_scalars(output: int | float, expected: int | float):
+            diff = output - expected
+            match = diff <= EPSILON 
+            
+            if match:
+                return True
+            else:
+                print(f"Mismatch: output={output}, expected={expected}", file=sys.stderr)
+            
+            return False
+
+        def verify(output, expected):
+            if isinstance(output, torch.Tensor):
+                status = verify_tensors(output, expected)
+            else:
+                status = verify_scalars(output, expected)
+
+            return status
+
+        def make_copy(x):
+            if isinstance(x, torch.Tensor):
+                x_copy = x.clone()
+            else:
+                x_copy = x
+            return x_copy
+                                      
+        ''')
+
+        defines_includes = (
+            f'{includes}\n'
+            f'{defines}\n'
+            f'{predefined_functions}\n'
+        )
+    
+        return defines_includes
+        
+    def construct(self, host_code: str, triton_code: str) -> str:
+
+        self.triton_code = triton_code.replace('\\n', '\n')
+        self.host_code = host_code.replace('\\n', '\n') 
+        init_function, return_vars_list = self._check_init_function()
+        reference_function = self._check_cpu_reference_function(return_vars_list)
+        defines_imports = self._construct_imports()
+        main_function = self._construct_main_function(return_vars_list)
+
+        constructed_host_code = (
+            f'{defines_imports}\n'
+            f'{init_function}\n'
+            f'{reference_function}\n'
+            f'{main_function}'
+        )
+
+        return constructed_host_code
+    
+    @property
+    def tool_call(self):
+        @tool(name_or_callable='constructor', parse_docstring=True)
+        def wrapped_tool_call(host_code: str, cce_code: str) -> str:
+            """
+            Cosntructs a host code to run cce kernels.
+            
+            Args:
+                host_code: partial host code containing initialize and cpu_reference functions
+                cce_code: cce kernel code
+            """
+            return self.construct(host_code, cce_code)
+
+        return wrapped_tool_call
+
 
 if __name__ == "__main__":
 
     host_code = dedent('''
-#include <random>
-#include <vector>
-#include <algorithm>
-#define grid_dim 1
+GRID_DIM=(1,)
+def initialize():
+    # Test parameters
+    n_rows = 1024
+    num_elements_per_row = 256
+    BLOCK_SIZE = 16
+    
+    # Create input tensor
+    input_tensor = torch.randn(n_rows, num_elements_per_row, device='cuda', dtype=torch.float32)
+    
+    # Create output tensor
+    output_tensor = torch.zeros(n_rows, num_elements_per_row, device='cuda', dtype=torch.float32)
+    
+    return (input_ptr, output_ptr, input_row_stride, output_row_stride, n_rows, n_cols, BLOCK_SIZE, num_stages)
 
-std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, std::vector<float>, uint64_t, uint64_t, uint64_t> initialize()
-{
-    uint64_t n_elements = 64;
-    uint64_t block_start = 0;
-    uint64_t BLOCK_SIZE = 64;
+def cpu_reference(output_ptr, input_ptr, input_row_stride, output_row_stride, n_rows, n_cols, BLOCK_SIZE, num_stages):
 
-    std::vector<float> grad_out(n_elements);
-    std::vector<float> p_out(n_elements);
-    std::vector<float> p_mask_out(n_elements);
-    std::vector<float> grad_in(n_elements);
-    std::vector<float> p_in(n_elements);
-    std::vector<float> p_mask_in(n_elements);
-
-    std::mt19937 rng(std::random_device{}());
-    std::uniform_real_distribution<float> dist(-100.0f, 100.0f);
-
-    // Initialize input data
-    for (uint64_t i = 0; i < n_elements; i++) {
-        grad_in[i] = dist(rng);
-        p_in[i] = dist(rng);
-        p_mask_in[i] = dist(rng);
-    }
-
-    return std::make_tuple(grad_out, p_out, p_mask_out, grad_in, p_in, p_mask_in, n_elements, block_start, BLOCK_SIZE);
-}
-
-void cpu_reference(std::vector<float>& grad_out, std::vector<float>& p_out, std::vector<float>& p_mask_out,
-                   const std::vector<float>& grad_in, const std::vector<float>& p_in, const std::vector<float>& p_mask_in,
-                   uint64_t n_elements, uint64_t block_start, uint64_t BLOCK_SIZE)
-{
-    // Copy input data to output (as kernel does)
-    for (uint64_t i = 0; i < BLOCK_SIZE; ++i) {
-        uint64_t offset = block_start + i;
-        if (offset < n_elements) {
-            grad_out[offset] = grad_in[offset];
-            p_out[offset] = p_in[offset];
-            p_mask_out[offset] = p_mask_in[offset];
-        }
-    }
-}
-    ''')
+    output_ptr[:] = torch.softmax(input_ptr, axis=1)
+                       ''')
     cce_code = '''
-#ifndef DT
-#define DT float
-#endif
+import triton 
+import triton.language as tl
 
-#ifndef VL_T
-#define VL_T (256/sizeof(DT))
-#endif
-
-extern "C" __global__ [aicore] void partition_0(__gm__ float* grad_out, __gm__ float* p_out, __gm__ float* p_mask_out, __gm__ float* grad_in, __gm__ float* p_in, __gm__ float* p_mask_in, uint64_t n_elements, uint64_t block_start, uint64_t BLOCK_SIZE) {
-    // Allocate unified buffer memory for our operations
-    __ubuf__ float* grad_ub = (__ubuf__ float*)get_imm(0);
-    __ubuf__ float* p_ub = (__ubuf__ float*)get_imm(BLOCK_SIZE * sizeof(float));
-    __ubuf__ float* p_mask_ub = (__ubuf__ float*)get_imm(2 * BLOCK_SIZE * sizeof(float));
-    
-    // Copy input data from global memory to unified buffer
-    copy_gm_to_ubuf(grad_ub, grad_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-    copy_gm_to_ubuf(p_ub, p_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-    copy_gm_to_ubuf(p_mask_ub, p_mask_in + block_start, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-    
-    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-    
-    // Perform vectorized operations
-    __VEC_SCOPE__ {
-        vector_bool pred_all = pset_b32(PAT_ALL);
-        
-        uint16_t loop_count = (BLOCK_SIZE + VL_T - 1) / VL_T;
-        
-        for (uint16_t i = 0; i < loop_count; ++i) {
-            uint32_t elements_to_process = min(VL_T, BLOCK_SIZE - i * VL_T);
-            vector_bool pred = (elements_to_process == VL_T) ? pred_all : plt_b32(elements_to_process, POST_UPDATE);
-            
-            vector_f32 grad_reg;
-            vector_f32 p_reg;
-            vector_f32 p_mask_reg;
-            
-            // Load data from unified buffer
-            vlds(grad_reg, grad_ub + i * VL_T, 0, NORM);
-            vlds(p_reg, p_ub + i * VL_T, 0, NORM);
-            vlds(p_mask_reg, p_mask_ub + i * VL_T, 0, NORM);
-            
-            // Dummy operation to satisfy the requirement for vector operations
-            // Since original code doesn't do any mathematical operations, 
-            // we'll just copy the data (which is what the original loop does)
-            // But we need to use vector instructions
-            
-            // Just store the data back (this ensures vector operations are used)
-            vsts(grad_reg, grad_ub + i * VL_T, 0, NORM_B32, pred);
-            vsts(p_reg, p_ub + i * VL_T, 0, NORM_B32, pred);
-            vsts(p_mask_reg, p_mask_ub + i * VL_T, 0, NORM_B32, pred);
-        }
-    }
-    
-    set_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
-    wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);
-    
-    // Copy result from unified buffer to global memory
-    copy_ubuf_to_gm(grad_out + block_start, grad_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-    copy_ubuf_to_gm(p_out + block_start, p_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-    copy_ubuf_to_gm(p_mask_out + block_start, p_mask_ub, 0, 1, (BLOCK_SIZE * sizeof(float) + 31) / 32, 0, 0);
-}
+@triton.jit
+def softmax_kernel(output_ptr, input_ptr, input_row_stride, output_row_stride, n_rows, n_cols, BLOCK_SIZE: tl.constexpr,
+                   num_stages: tl.constexpr):
+    # starting row of the program
+    row_start = tl.program_id(0)
+    row_step = tl.num_programs(0)
+    for row_idx in tl.range(row_start, n_rows, row_step, num_stages=num_stages):
+        # The stride represents how much we need to increase the pointer to advance 1 row
+        row_start_ptr = input_ptr + row_idx * input_row_stride
+        # The block size is the next power of two greater than n_cols, so we can fit each
+        # row in a single block
+        col_offsets = tl.arange(0, BLOCK_SIZE)
+        input_ptrs = row_start_ptr + col_offsets
+        # Load the row into SRAM, using a mask since BLOCK_SIZE may be > than n_cols
+        mask = col_offsets < n_cols
+        row = tl.load(input_ptrs, mask=mask, other=-float('inf'))
+        # Subtract maximum for numerical stability
+        row_minus_max = row - tl.max(row, axis=0)
+        # Note that exponentiation in Triton is fast but approximate (i.e., think __expf in CUDA)
+        numerator = tl.exp(row_minus_max)
+        denominator = tl.sum(numerator, axis=0)
+        softmax_output = numerator / denominator
+        # Write back output to DRAM
+        output_row_start_ptr = output_ptr + row_idx * output_row_stride
+        output_ptrs = output_row_start_ptr + col_offsets
+        tl.store(output_ptrs, softmax_output, mask=mask)
     '''
-    constructor = ConstructorTool(kernel_path='Triton_kernels/01-vector-add/01-vector-add_kernel.cce', epsilon=1e-2)
+    constructor = CudaHostConstructorTool(kernel_path='Triton_kernels/fused_softmax/fused_softmax_kernel.py', epsilon=1e-2)
     cosntructed_host_code = constructor.construct(host_code, cce_code)
     print(cosntructed_host_code)
 

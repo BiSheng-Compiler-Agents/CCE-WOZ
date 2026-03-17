@@ -1,0 +1,208 @@
+{
+    "globals": {
+        "bishengir_flags": {
+            "flags": [
+                "-enable-lir-compile=false",
+                "-pure-simt=true",
+                "-target=Ascend910_9589",
+                "--enable-triton-ir-compile",
+                "--num-warps=32",
+                "--threads-per-warp=32"
+            ]
+        },
+        "model1": {
+            "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1", 
+            "openai_api_key": "EMPTY", 
+            "temperature": 0.7,
+            "max_tokens": 10000,
+            "top_p": 0.8,
+            "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+            "extra_body": {
+                "top_k": 20,
+                "repetition_penalty": 1.05
+            }
+        },
+        "prompt_optimizer": {
+            "kind": "gradient", 
+            "config": {
+                "min_reflection_steps": 1,
+                "max_reflection_steps": 5
+            }
+        },
+        "tool_call_limit": 10,
+        "planning_interval": 10,
+        "recursion_limit": 40,
+        "max_tokens_to_keep": 250000,
+        "time_limit": 30,
+        "hitl_cooldown_time": 5,
+        "num_retries": 3,
+        "epsilon": 1e-4,
+        "terminate_when_failed": true
+    },
+    "name": "Manager",
+    "class": "Manager",
+    "params": {
+        "model": {
+            "name": "Manager Model",
+            "class": "ChatOpenAI",
+            "params": "{{ model1 }}"
+        },
+        "tools": [],
+        "middlewares": [
+            {
+                "class": "check_final_answer",
+                "params": {}
+            },
+            {
+                "class": "step_counter",
+                "params": {}
+            },
+            {
+                "class": "Trimming",
+                "params": {
+                    "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                }
+            },
+            {
+                
+                "class": "dynamic_system_prompt", 
+                "params": {}
+            },
+            {
+                "class": "Planning",
+                "params": {
+                    "planning_interval": "{{ planning_interval }}",
+                    "prompt_file": "triton2triton/optimize_fsm/manager"
+                }
+            },
+            {
+                "class": "CheckInvalidTools",
+                "params": {
+                    "dsl": "{{ dsl | tojson }}",
+                    "planning_interval": "{{ planning_interval }}",
+                    "check_empty_calls_only": true
+                }
+            },
+            {
+                "class": "check_agent_output",
+                "params": {}
+            }
+        ],
+        "managed_agents": [
+            {
+                "name": "Optimizer",
+                "class": "Optimizer",
+                "params": {
+                    "model": {
+                        "name": "Optimizer Model",
+                        "class": "ChatOpenAI",
+                        "params": "{{ model1 }}"
+                    },
+                    "tools": [
+                        {
+                            "class": "BishengIRTool",
+                            "params": { 
+                                "compiler_flags": "{{ bishengir_flags }}"
+                            }
+                        },
+                        {
+                            "class": "TritonLanguageTool",
+                            "params": {}
+                        },
+                        {                            
+                            "class": "TritonFinalAnswerTool",
+                            "params": { 
+                                "bishengir_flags": "{{ bishengir_flags }}",
+                                "kernel_path": "{{ kernel_path | tojson }}",
+                                "experiment": "{{ experiment | tojson }}"
+                            }
+                        }   
+                    ],
+                    "middlewares": [
+                        {
+                            "class": "check_final_answer",
+                            "params": {}
+                        },
+                        {
+                            "class": "Supervisor",
+                            "params": {
+                                "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
+                                "openai_api_key": "EMPTY",
+                                "temperature": 0.6,
+                                "max_tokens": 3000,
+                                "top_p": 0.95,
+                                "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+                                "prompt_file": "triton2triton/optimize_fsm/supervisor_optimizer"
+                            }
+                        },
+                        {
+                            "class": "step_counter",
+                            "params": {}
+                        },
+                        {
+                            "class": "Trimming",
+                            "params": {
+                                "max_tokens_to_keep": "{{ max_tokens_to_keep }}"
+                            }
+                        },
+                        {
+                            
+                            "class": "dynamic_system_prompt", 
+                            "params": {}
+                        },
+                        {
+                            "class": "Planning",
+                            "params": {
+                                "planning_interval": "{{ planning_interval }}",
+                                "prompt_file": "triton2triton/optimize_fsm/optimizer"
+                            }
+                        },
+                        {
+                            "class": "CheckInvalidTools",
+                            "params": {
+                                "dsl": "{{ dsl | tojson }}",
+                                "planning_interval": "{{ planning_interval }}",
+                                "check_empty_calls_only": true
+                            }
+                        },
+                        {
+                            "class": "HumanInTheLoopMiddleware",
+                            "params": {
+                                "interrupt_on": {
+                                    "final_answer": true
+                                }
+                            }
+                        },
+                        {
+                            "class": "check_agent_output",
+                            "params": {}
+                        }
+                    ],
+                    "managed_agents": [],
+                    "prompt": "triton2triton/optimize_fsm/optimizer",
+                    "state_schema": "OptimizerFSM",
+                    "recursion_limit":"{{ recursion_limit }}",
+                    "kernel_path": "{{ kernel_path | tojson }}",
+                    "experiment": "{{ experiment | tojson }}",
+                    "time_limit": "{{ time_limit }}",
+                    "num_retries":"{{ num_retries }}",
+                    "terminate_when_failed": "{{ terminate_when_failed }}",
+                    "prompt_optimizer": "{{ prompt_optimizer }}",
+                    "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
+                    "checkpointer": "default",
+                    "dsl": "{{ dsl | tojson }}",
+                    "resume": "{{ resume }}"
+                }
+            }
+        ],
+        "prompt": "triton2triton/optimize_fsm/manager",
+        "state_schema": "ManagerFSM",
+        "checkpointer": "default",
+        "store": {
+            "dim": 1536,
+            "embed_type": "all-MiniLM-L6-v2",
+            "fields": null
+        }
+    }
+}
+

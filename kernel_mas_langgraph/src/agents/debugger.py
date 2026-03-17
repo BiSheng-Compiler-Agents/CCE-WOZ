@@ -18,6 +18,7 @@ from langgraph.store.base import BaseStore
 from langgraph.cache.base import BaseCache
 from langchain.tools import tool
 from kernel_mas_langgraph.src.utils import AgentLogger
+from kernel_mas_langgraph import RECURSION_LIMIT
 from langgraph.types import Command
 from langchain.messages import ToolMessage
 from langchain.tools import InjectedToolCallId
@@ -31,7 +32,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 class ArgsSchema(BaseModel):
     task: str = Field(..., description="Task description for the agent to complete.")
-    cce_code: str = Field(..., description="The cce kernel to be debugged.")
+    code: str = Field(..., description="The kernel to be debugged.")
 
 class Debugger(BaseAgent):
     def __init__(self,
@@ -72,20 +73,20 @@ class Debugger(BaseAgent):
     @property
     def agent_call(self):
         @tool(name_or_callable="debugger", args_schema=ArgsSchema)
-        def wrapped_agent_call(task: str, cce_code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
-            """This agent is specialized in debugging cce kernel codes. Accepts CCE codes as input and debugs them.
+        def wrapped_agent_call(task: str, code: str, runtime: ToolRuntime, tool_call_id: Annotated[str, InjectedToolCallId]) -> str:
+            """This agent is specialized in debugging kernel codes. Accepts kernel codes as input and debugs them.
 
             """
             thread_id = str(uuid.uuid4())
             config = runtime.config
             if isinstance(self.checkpointer, InMemorySaver):
-                config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+                config: RunnableConfig = {"recursion_limit": RECURSION_LIMIT, "configurable": {"thread_id": thread_id}}
             # Reset states 
             self._reset_state(thread_id)
 
             agent = runtime.context["agent"]
             partition_number = runtime.context.get("partition_number", 0)
-            user_message = f'Task:\n{task}\nCCE code to be debugged:\n{cce_code}'
+            user_message = f'Task:\n{task}\nKernel code to be debugged:\n{code}'
             context = {
                 "agent": "debugger",
                 "manager_agent": agent, 
