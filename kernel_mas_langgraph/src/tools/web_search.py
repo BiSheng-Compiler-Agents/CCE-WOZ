@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 from requests.exceptions import RequestException
 import requests
 import re
-
+import json
 
 logger = get_logger(__name__)
 
@@ -16,7 +16,7 @@ class TritonLanguageTool(BaseTool):
     def __init__(self, **kwargs):
         super().__init__()
 
-    def _search(self, query: str) -> str:
+    def search(self, query: str) -> str:
         status, processed_query = self._text_preprocess(query)
         if not status:
             return processed_query
@@ -32,12 +32,9 @@ class TritonLanguageTool(BaseTool):
                         link["href"])
                     resp = requests.get(full, timeout=5)
                     soup2 = BeautifulSoup(resp.text, "html.parser")
-                    markdown_content = soup2.get_text()
-                    match = re.search(
-                        rf"({processed_query}\s*\([\s\S]*?)\s*Previous", markdown_content)
-                    if match:
-                        result = match.group(1).strip()
-                        return "\nRetrieved documents:\n" + result
+                    articlebody = soup2.find('div', itemprop='articleBody')
+                    result = articlebody.get_text()
+                    return "\nRetrieved documents:\n" + result
 
             return "\nRetrieved documents:\n" + \
                 f"Could not find any information for instruction: {processed_query}."
@@ -75,7 +72,7 @@ class TritonLanguageTool(BaseTool):
                 your query must be like Guide for instruction 'exp'.
 
             """
-            message = self._search(query)
+            message = self.search(query)
 
             return message
 
@@ -86,7 +83,7 @@ class HelionLanguageTool(BaseTool):
     def __init__(self, **kwargs):
         super().__init__()
 
-    def _search(self, query: str) -> str:
+    def search(self, query: str) -> str:
         status, processed_query = self._text_preprocess(query)
         if not status:
             return processed_query
@@ -103,7 +100,9 @@ class HelionLanguageTool(BaseTool):
                         "https://helionlang.com/api/index.html", link["href"])
                     resp = requests.get(full, timeout=5)
                     soup2 = BeautifulSoup(resp.text, "html.parser")
-                    result = soup2.get_text()
+                    jsonld_script = soup2.find('script', type='application/ld+json')
+                    content = json.loads(jsonld_script.get_text())
+                    result = content.get('articleBody', '')
 
                     return "\nRetrieved documents:\n" + result
 
@@ -143,7 +142,7 @@ class HelionLanguageTool(BaseTool):
                 your query must be like Guide for instruction 'tile'.
 
             """
-            message = self._search(query)
+            message = self.search(query)
 
             return message
 
@@ -151,8 +150,8 @@ class HelionLanguageTool(BaseTool):
 
 
 if __name__ == "__main__":
-    triton_tool = HelionLanguageTool()
+    triton_tool = TritonLanguageTool()
     import os
     os.environ["REQUESTS_CA_BUNDLE"] = "/etc/ssl/certs/ca-certificates.crt"
-    info = triton_tool._search(query="Guide for instruction 'tile'")
+    info = triton_tool.search(query="Guide for instruction 'ceil'")
     print(info)

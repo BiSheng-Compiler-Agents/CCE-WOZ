@@ -305,8 +305,10 @@ class FilesDataBase:
                 continue
             translated_file = glob.glob(os.path.join(
                 self.kernels_folder, kernel_name, f'*_translator.{self.kernel_file_extension}'), recursive=True)
-            original_file = glob.glob(os.path.join(
+            original_file_all = glob.glob(os.path.join(
                 self.kernels_folder, kernel_name, '*.py'), recursive=True)
+            original_file = list(
+                filter(lambda x: 'translator' not in os.path.basename(x), original_file_all))
             translator_partition_files = sorted(glob.glob(os.path.join(
                                                             self.kernels_folder,
                                                             kernel_name,
@@ -349,10 +351,8 @@ class FilesDataBase:
             optimized_file = glob.glob(os.path.join(
                 self.kernels_folder, kernel_name, f'*_optimizer.{self.kernel_file_extension}'), recursive=True)
             if self.dsl == 'triton':
-                original_file_all = glob.glob(os.path.join(
-                    self.kernels_folder, kernel_name, '*.py'), recursive=True)
-                original_file = list(
-                    filter(lambda x: 'optimizer' not in os.path.basename(x), original_file_all))
+                original_file = glob.glob(os.path.join(
+                    self.kernels_folder, kernel_name, '*_translator.py'), recursive=True)
             elif self.dsl == 'cce':
                 original_file = glob.glob(os.path.join(
                     self.kernels_folder, kernel_name, '*_memory_translator.cce'), recursive=True)

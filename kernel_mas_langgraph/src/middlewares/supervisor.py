@@ -1,14 +1,14 @@
 from langchain.messages import RemoveMessage
 import re
 from textwrap import dedent
-from kernel_mas_langgraph.src.models import ChatOpenAI
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 from langgraph.runtime import Runtime
-from typing import Any
+from typing import Any, Dict
 import yaml
 from kernel_mas_langgraph import PROMPT_PATH
 import os
 from langchain_core.messages import SystemMessage, ToolMessage, HumanMessage
+from kernel_mas_langgraph.src.register import ModelFactory
 
 
 class Supervisor(AgentMiddleware):
@@ -19,12 +19,7 @@ class Supervisor(AgentMiddleware):
     def __init__(
         self,
         *,
-        openai_api_base: str,
-        model: str,
-        openai_api_key: str = "EMPTY",
-        temperature: float = 0.7,
-        max_tokens: int = 10000,
-        top_p: float = 0.8,
+        model_config: Dict[str, Any],
         prompt_file: str = None,
         **kwargs
     ) -> None:
@@ -35,14 +30,9 @@ class Supervisor(AgentMiddleware):
         with open(os.path.join(PROMPT_PATH, f'{prompt_file}.yaml'), 'r') as f:
             self.system_message = SystemMessage(
                 yaml.safe_load(f)['system_prompt'])
+        model_factory = ModelFactory()
 
-        self.supervisor = ChatOpenAI(openai_api_base=openai_api_base,
-                                     openai_api_key=openai_api_key,
-                                     model=model,
-                                     temperature=temperature,
-                                     max_tokens=max_tokens,
-                                     top_p=top_p,
-                                     )
+        self.supervisor = model_factory.create_model(model_config)
 
     def before_model(
         self,

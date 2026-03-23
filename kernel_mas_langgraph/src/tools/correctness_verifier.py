@@ -150,7 +150,8 @@ class CCECorrectnessTool(BaseTool):
         logger.info("Checking correctness of kernel...")
 
         # Transfer files to the remote machine
-        transfer_to_remote(output_dir, self.experiment)
+        transfer_to_remote(output_dir, self.experiment, os.environ['CCE_SSH_HOSTIP'],
+                           os.environ['CCE_SSH_USERNAME'], os.environ['CCE_SSH_PASSWORD'])
 
         # Prepare g++ compiler command
         flags = self.gpp_flags.get('compiler_flags', None)
@@ -181,9 +182,9 @@ class CCECorrectnessTool(BaseTool):
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         ssh.connect(
-            os.environ['SSH_HOSTIP'],
-            username=os.environ['SSH_USERNAME'],
-            password=os.environ['SSH_PASSWORD'])
+            os.environ['CCE_SSH_HOSTIP'],
+            username=os.environ['CCE_SSH_USERNAME'],
+            password=os.environ['CCE_SSH_PASSWORD'])
         logger.info("Connecting to the Davinci board successfully completed.")
 
         bash_path = os.path.join(
@@ -389,16 +390,17 @@ class TritonCorrectnessTool(BaseTool):
         logger.info("Checking correctness of kernel...")
 
         # Transfer iles to the remote machine
-        transfer_to_remote(output_dir, self.experiment)
+        transfer_to_remote(output_dir, self.experiment, os.environ['TRITON_SSH_HOSTIP'],
+                           os.environ['TRITON_SSH_USERNAME'], os.environ['TRITON_SSH_PASSWORD'])
 
         # Set up ssh client to the Davinci board
         logger.info("Connecting to the Davinci board...")
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         ssh.connect(
-            os.environ['SSH_HOSTIP'],
-            username=os.environ['SSH_USERNAME'],
-            password=os.environ['SSH_PASSWORD'])
+            os.environ['TRITON_SSH_HOSTIP'],
+            username=os.environ['TRITON_SSH_USERNAME'],
+            password=os.environ['TRITON_SSH_PASSWORD'])
         logger.info("Connecting to the Davinci board successfully completed.")
 
         bash_path = os.environ['REMOTE_ENV_BASH']
@@ -512,86 +514,3 @@ class TritonCorrectnessTool(BaseTool):
             return message
 
         return wrapped_tool_call
-
-
-if __name__ == "__main__":
-    bishengir_flags = {
-        "flags": [
-            "-enable-lir-compile=false",
-            "-pure-simt=true",
-            "-target=Ascend910_9589",
-            "--enable-triton-ir-compile",
-            "--num-warps=32",
-            "--threads-per-warp=32"
-        ]
-    }
-    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + \
-        ":" + os.environ["PATH"]
-    os.environ["SSH_USERNAME"] = "s00929845"
-    os.environ["SSH_HOSTIP"] = "ptlabcy01.huawei.com"
-    os.environ["SSH_PASSWORD"] = "$JAYcutler76"
-    os.environ["REMOTE_ENV_BASH"] = "/home/s00929845/setenv.sh"
-    verifier = TritonCorrectnessTool(
-        experiment='debug_partition1',
-        kernel_path='Triton_kernels/vector_add/vector_add_kernel.py')
-    host_code = r'''
-import torch
-import triton
-import triton.language as tl
-
-def initialize():
-    # Initialize input and output tensors
-    n_rows = 64
-    input_row_stride = 10  # Example stride
-    output_row_stride = 10  # Example stride
-    num_stages = 4  # Example value for num_stages
-
-    # Create input tensor with some test data
-    input_tensor = torch.randn(n_rows, input_row_stride, dtype=torch.float32, device='cuda')
-
-    # Create output tensor
-    output_tensor = torch.zeros(n_rows, output_row_stride, dtype=torch.float32, device='cuda')
-
-    # Return the actual data pointers as required by the kernel
-    input_ptr = input_tensor
-    output_ptr = output_tensor
-
-    return (input_ptr, output_ptr, n_rows, input_row_stride, output_row_stride, num_stages)
-
-def cpu_reference(input_ptr, output_ptr, n_rows, input_row_stride, output_row_stride, num_stages):
-    # CPU reference implementation that mirrors the kernel logic
-    # Create temporary tensors to work with the memory addresses
-
-    # This is a simplified reference - actual implementation would be complex
-    # For now, let's just verify the basic functionality works
-    return output_ptr
-
-# Test with grid dimension 1
-GRID_DIM = (1,)
-    '''
-    triton_code = r'''
-import triton
-import triton.language as tl
-
-@triton.jit
-def partition_kernel(
-    input_ptr,
-    output_ptr,
-    n_rows,
-    input_row_stride,
-    output_row_stride,
-    num_stages: tl.constexpr,
-):
-    row_start = tl.program_id(0)
-    row_step = tl.num_programs(0)
-    for row_idx in tl.range(row_start, n_rows, row_step, num_stages=num_stages):
-        # The stride represents how much we need to increase the pointer to advance 1 row
-        row_start_ptr = input_ptr + row_idx * input_row_stride
-        # Placeholder operation - just copying data for demonstration
-        tl.store(output_ptr + row_idx * output_row_stride, tl.load(row_start_ptr))
-
-'''
-
-    status, host_code_full, correct, message = verifier.run(
-        host_code, triton_code)
-    print(message)

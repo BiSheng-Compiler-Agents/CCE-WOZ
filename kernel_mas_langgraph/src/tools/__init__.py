@@ -13,7 +13,7 @@ from .rag import (
 from .partition import TSPTool, PartitionTool
 from .combiner import CCECombinerTool, TritonCombinerTool
 from .final_answer import CCEFinalAnswerTool, TritonFinalAnswerTool, HelionFinalAnswerTool
-from .web_search import TritonLanguageTool
+from .web_search import TritonLanguageTool, HelionLanguageTool
 from .memory import MemoryManager
 
 __all__ = [
@@ -38,5 +38,6 @@ __all__ = [
     'TritonFinalAnswerTool',
     'HelionFinalAnswerTool',
     'TritonLanguageTool',
-    'MemoryManager'
+    'HelionLanguageTool',
+    'MemoryManager',
 ]

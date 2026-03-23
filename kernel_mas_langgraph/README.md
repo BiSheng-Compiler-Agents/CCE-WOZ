@@ -154,7 +154,7 @@ To monitor and analyze agent runs, we integrate **OpenTelemetry**.
 
 2. **Launch the Phoenix server**  
    ```bash
-   export export PHOENIX_SQL_DATABASE_URL="postgresql+psycopg2://s00929845:temp4now%21@ptlaby10:5432/s00929845"
+   export PHOENIX_SQL_DATABASE_URL="postgresql+psycopg2://s00929845:temp4now%21@ptlaby07:5432/s00929845"
    phoenix serve
    ```
 

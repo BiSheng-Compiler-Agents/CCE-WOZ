@@ -63,7 +63,7 @@ class PartitionTool(BaseTool):
 
         logger.info("Initializing partitioning tool successfully completed.")
 
-    def _run_partition(self, code: str, agent: str) -> str:
+    def run(self, code: str, agent: str) -> str:
         logger.info('Invoking the partitioning tool...')
 
         # Write code into a cce file in a temporary directory
@@ -408,7 +408,7 @@ class PartitionTool(BaseTool):
 
             """
             agent = runtime.context["agent"]
-            status, message = self._run_partition(code, agent)
+            status, message = self.run(code, agent)
             if status:
                 return Command(update={
                     "messages": [
@@ -586,7 +586,7 @@ class TSPTool(BaseTool):
 
         return code_partitions
 
-    def _partition(self, code: str, agent: str) -> Tuple[bool, str]:
+    def run(self, code: str, agent: str) -> Tuple[bool, str]:
         code = bytes(code, "utf-8")
         if self.partition_type == "maxsize":
             code, offset = self._filter_code(code)
@@ -643,7 +643,7 @@ class TSPTool(BaseTool):
 
             """
             agent = runtime.context["agent"]
-            status, message = self._partition(code, agent)
+            status, message = self.run(code, agent)
             if status:
                 return Command(update={
                     "messages": [
@@ -662,7 +662,6 @@ class TSPTool(BaseTool):
 
 if __name__ == "__main__":
     from argparse import ArgumentParser
-    from kernel_mas_langgraph import DATASET_PATH
     parser = ArgumentParser()
     parser.add_argument(
         '--kernel',
@@ -694,13 +693,14 @@ if __name__ == "__main__":
         max_length=500,
         experiment='test_partition')
 
-    with open(os.path.join(DATASET_PATH, args.kernel), 'r') as f:
+    with open(os.path.join(OUTPUT_PATH,
+              'test_0/Triton_kernels/fused_softmax/fused_softmax_kernel_memory_translator.cce'), 'r') as f:
         kernel = f.read()
 
     # tsp.print_sexp(kernel)
     # partitions = tsp._partition(kernel, agent='translator_manager')
     # print(partitions)
-    os.environ["PATH"] = "/home/s00929845/llvm-project/build/bin" + \
+    os.environ["PATH"] = "/nfs/ptlaby32/home/s00929845/llvm-project/build/bin" + \
         ":" + os.environ["PATH"]
     partitioner = PartitionTool(
         compiler_options=cce_flags,
@@ -709,6 +709,6 @@ if __name__ == "__main__":
         kernel_path=args.kernel,
         min_size=1,
         experiment='test3')
-    _, partitions = partitioner._run_partition(
+    _, partitions = partitioner.run(
         kernel, agent='optimizer_manager')
     print(partitions)

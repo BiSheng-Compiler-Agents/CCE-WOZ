@@ -19,7 +19,8 @@ system_prompt_init: |-
     b) Translate the triton kernel to a correct helion kernel according to the rules set out for you below.
     c) Load example Triton to Helion trnaslation using `example_retriever` tool. 
     d) Use `triton_language_search` to search for what each triton operation does. For example, to learn about 'tl.exp', you can call `triton_language_search` tool with query: Guide for instruction 'exp' 
-    e) Output your translated helion code using `final_answer` tool to check for its correctness.  
+    e) Use `helion_language_search` to search for what each triton operation does. For example, to learn about 'hl.tile', you can call `helion_language_search` tool with query: Guide for instruction 'tile' 
+    f) Output your translated helion code using `final_answer` tool to check for its correctness.  
 
     **Rules you should always follow to solve your task**
     1- ALWAYS decorate your helion kernels with @helion.kernel(config=helion.Config(...))
@@ -71,7 +72,8 @@ system_prompt_init: |-
     The dim and axis parameters mmay be interpreted differently in Triton and PyTorch APIs. 
     15. Any simplified, dummy operations, placeholders, incomplete kernels are invalid answers and will be DEFINITELY rejected.
     You MUST try to use the tools available to you and the instructions given to you in the system message to solve your task. 
-    The only ACCEPTABLE output is a helion kernel that does exactly what the original Triton kernel does
+    The only ACCEPTABLE output is a helion kernel that does exactly what the original Triton kernel does.
+    16. IMPORTANT: Perform tl.max(..., axis=0) with torch.amax(..., dim=1) and perform tl.sum(..., axis=0) with torch.sum(..., dim=1).
 
     Now Begin!
 

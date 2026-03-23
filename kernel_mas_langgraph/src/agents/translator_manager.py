@@ -101,8 +101,11 @@ class TranslatorManager(BaseAgent):
             kernel_name = os.path.basename(self.kernel_path).split('.')[0]
             kernel_dir = os.path.dirname(self.kernel_path)
             output_dir = os.path.join(OUTPUT_PATH, self.experiment, kernel_dir)
-            file_name = f'{kernel_name}_translator_manager.cce'
+            file_extension = 'py' if self.dsl == 'triton' else 'cce'
+            file_name = f'{kernel_name}_translator_manager.{file_extension}'
             cce_file = os.path.join(output_dir, file_name)
+            file_name = f'{kernel_name}_helion.{file_extension}'
+            helion_file = os.path.join(output_dir, file_name)
             if self.resume and os.path.isfile(cce_file):
                 with open(cce_file, 'r') as f:
                     final_answer = f.read()
@@ -170,17 +173,19 @@ class TranslatorManager(BaseAgent):
             is_final_answer = result.get("is_final_answer", False)
             self.logger.log_final_answer(final_answer, self.agent.name)
 
-            # Overwrite translator's final answer with Helion's best answer
-            if self.dsl == 'triton':
-                self.logger.log_human_messages("Running Helion optimizer...")
-                final_answer = self.helion_optimizer.optimize(final_answer)
-                self.logger.log_human_messages(
-                    "Running Helion optimizer successfully completed!")
-                self.logger.log_final_answer(final_answer, "Helion")
-
             if is_final_answer:
                 with open(cce_file, 'w') as f:
                     f.write(final_answer)
+
+                # Overwrite translator's final answer with Helion's best answer
+                if self.dsl == 'triton':
+                    self.logger.log_human_messages("Running Helion optimizer...")
+                    final_answer = self.helion_optimizer.optimize(final_answer)
+                    self.logger.log_human_messages(
+                        "Running Helion optimizer successfully completed!")
+                    self.logger.log_final_answer(final_answer, "Helion")
+                    with open(helion_file, 'w') as f:
+                        f.write(final_answer)
 
             return Command(update={
                 "messages": [

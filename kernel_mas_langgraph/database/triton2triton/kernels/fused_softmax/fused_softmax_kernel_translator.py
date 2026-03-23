@@ -1,23 +1,57 @@
-@triton.jit
-def _helion_softmax_kernel(input_ptr, output_ptr, input_ptr_size_1, output_ptr_size_0, output_ptr_size_1, input_ptr_stride_0, input_ptr_stride_1, output_ptr_stride_0, output_ptr_stride_1, _RDIM_SIZE_1: tl.constexpr):
-    # src[fused_softmax_kernel.py:43]: for row_idx in hl.tile(n_rows):
-    pid_0 = tl.program_id(0)
-    offset_0 = pid_0
-    indices_0 = offset_0 + tl.zeros([1], tl.int32)
-    indices_1 = tl.arange(0, _RDIM_SIZE_1).to(tl.int32)
-    mask_1 = indices_1 < input_ptr_size_1
-    # src[fused_softmax_kernel.py:44]: row = input_ptr[row_idx, :]
-    row = tl.load(input_ptr + (indices_0[:, None] * input_ptr_stride_0 + indices_1[None, :] * input_ptr_stride_1), mask_1[None, :], other=0, eviction_policy='evict_first')
-    # src[fused_softmax_kernel.py:46]: row_minus_max = row - torch.amax(row, dim=1, keepdim=True)
-    _mask_to = tl.where(tl.broadcast_to(mask_1[None, :], [_BLOCK_SIZE_0, _RDIM_SIZE_1]), row, tl.full([], float('-inf'), tl.float32))
-    amax = tl.cast(tl.reshape(tl.max(_mask_to, 1), [_BLOCK_SIZE_0, 1]), tl.float32)
-    v_0 = row - amax
-    # src[fused_softmax_kernel.py:48]: numerator = torch.exp(row_minus_max)
-    v_1 = libdevice.exp(v_0)
-    # src[fused_softmax_kernel.py:49]: denominator = torch.sum(numerator, dim=1, keepdim=True)
-    _mask_to_1 = tl.where(tl.broadcast_to(mask_1[None, :], [_BLOCK_SIZE_0, _RDIM_SIZE_1]), v_1, tl.full([], 0, tl.float32))
-    denominator = tl.cast(tl.reshape(tl.sum(_mask_to_1, 1), [_BLOCK_SIZE_0, 1]), tl.float32)
-    # src[fused_softmax_kernel.py:50]: softmax_output = numerator / denominator
-    v_2 = v_1 / denominator
-    # src[fused_softmax_kernel.py:52]: output_ptr[row_idx, :] = softmax_output
-    tl.store(tl.make_block_ptr(output_ptr, [output_ptr_size_0, output_ptr_size_1], [output_ptr_stride_0, output_ptr_stride_1], [offset_0, 0], [_BLOCK_SIZE_0, _RDIM_SIZE_1], [1, 0]), tl.cast(v_2, tl.float32), boundary_check=[0, 1])
+import helion
+import helion.language as hl
+import torch
+
+@helion.kernel(
+    config=helion.Config(block_sizes=[128]),  # Tiling over rows
+    static_shapes=True,
+)
+def softmax_kernel(
+    output_ptr, 
+    input_ptr, 
+    input_row_stride, 
+    output_row_stride, 
+    n_rows, 
+    n_cols, 
+    BLOCK_SIZE: hl.constexpr,
+    num_stages: hl.constexpr
+):
+    # Process each row
+    for row_idx in hl.tile(n_rows):
+        # Directly access the row data using tensor indexing
+        # The row is accessed through the tensor view
+        row = input_ptr[row_idx, :]
+
+        # Compute max value for numerical stability using torch.amax
+        row_max = torch.amax(row, dim=1, keepdim=True)
+        row_minus_max = row - row_max
+        
+        # Apply exponential
+        numerator = torch.exp(row_minus_max)
+        
+        # Compute sum of exponentials using torch.sum
+        denominator = torch.sum(numerator, dim=1, keepdim=True)
+        
+        # Compute softmax output
+        softmax_output = numerator / denominator
+        
+        # Store output
+        output_ptr[row_idx, :] = softmax_output
+
+
+def run_kernel(output_ptr, 
+               input_ptr, 
+               input_row_stride, 
+               output_row_stride, 
+               n_rows, 
+               n_cols, 
+               BLOCK_SIZE, 
+               num_stages):
+    softmax_kernel(output_ptr, 
+                   input_ptr, 
+                   input_row_stride, 
+                   output_row_stride, 
+                   n_rows, 
+                   n_cols, 
+                   BLOCK_SIZE, 
+                   num_stages)

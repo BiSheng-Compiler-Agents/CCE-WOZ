@@ -62,10 +62,11 @@ class FileExampleRetrieverTool(BaseTool):
                     f'Documents file should be a jsonl file, but received file extension is: {ext}')
             with open(os.path.join(DATABASE_PATH, doc_path), 'r') as f:
                 docs = [json.loads(line) for line in f]
-            if "text" not in docs[0].keys():
-                raise Exception(
-                    'The provided JSONL file should contain lines like with key "text": {"text": "document"}')
-            all_docs.extend(docs)
+            if docs:
+                if "text" not in docs[0].keys():
+                    raise Exception(
+                        'The provided JSONL file should contain lines like with key "text": {"text": "document"}')
+                all_docs.extend(docs)
 
         source_docs = [
             Document(page_content=doc["text"])
@@ -143,7 +144,7 @@ class FileExampleRetrieverTool(BaseTool):
 
         return docs_processed
 
-    def _retrieve(self, query: str) -> str:
+    def retrieve(self, query: str) -> str:
         """Execute the retrieval based on the provided query."""
 
         if not isinstance(query, str):
@@ -174,7 +175,7 @@ class FileExampleRetrieverTool(BaseTool):
                 query: The query to perform. This should be semantically close to your target information.
                 Use the affirmative form rather than a question.
             """
-            return self._retrieve(query)
+            return self.retrieve(query)
 
         return wrapped_tool_call
 
@@ -195,7 +196,7 @@ class FileHostRetrieverTool(FileExampleRetrieverTool):
                 query: The query to perform. This should be semantically close to your target information.
                 Use the affirmative form rather than a question.
             """
-            return self._retrieve(query)
+            return self.retrieve(query)
 
         return wrapped_tool_call
 
@@ -218,7 +219,7 @@ class FileInstructionRetrieverTool(BaseTool):
         # Initialize the retriever with our processed documents
         self.retriever = docs
 
-    def _retrieve(self, query: str) -> str:
+    def retrieve(self, query: str) -> str:
         """Execute the retrieval based on the provided query."""
 
         if not isinstance(query, str):
@@ -265,7 +266,7 @@ class FileInstructionRetrieverTool(BaseTool):
             Args:
                 query: The query to perform. Your query must be like: Guide for instruction 'instruction name'.
             """
-            return self._retrieve(query)
+            return self.retrieve(query)
 
         return wrapped_tool_call
 

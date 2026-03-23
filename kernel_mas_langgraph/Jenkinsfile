@@ -5,6 +5,16 @@ pipeline {
     }
     environment {
         PYTHONPATH = "${WORKSPACE}:${env.PYTHONPATH}"
+        HUAWEI_CREDS = credentials('shayan-huawei-credential')
+        ASCEND_CREDS = credentials('ascend-credential')
+        CCEC_PATH = "/nfs/ptlaby32/home/s00929845/llvm-project/build/bin"
+        BISHENGIR_PATH = "/nfs/ptlaby32/home/s00929845/AscendNPU-IR/build/bin"
+        CCE_SSH_HOSTIP = "10.123.165.50"
+        TRITON_SSH_HOSTIP = "ptlabcy01.huawei.com"
+        CANN_PATH = "/home/HwHiAiUser/cann_install/"
+        SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt"
+        REMOTE_ENV_BASH = "/home/s00929845/setenv.sh"
+        REQUESTS_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
     }
     stages {
         stage('Checkout') {
@@ -22,16 +32,38 @@ pipeline {
 
         stage('Install Dependencies') {
             steps {
-                sh 'conda env create -f kernel_mas_langgraph/environment.yml -n agentenv'
-                sh 'conda activate agentenv'
+                sh  '''
+                    #!/bin/bash
+                    if [ ! -d "$HOME/miniconda3" ]; then
+                        wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+                        bash Miniconda3-latest-Linux-x86_64.sh -b -u -p "$HOME/miniconda3"
+                        rm Miniconda3-latest-Linux-x86_64.sh
+                    fi 
+                    '''
+                sh  '''
+                    #!/bin/bash
+                    . $HOME/miniconda3/bin/activate 
+                    if [ -z "$(conda env list | grep 'agentenv')" ]; then
+                        conda env create -f kernel_mas_langgraph/environment.yml -n agentenv
+                    else
+                        echo "Environment already exists, using existing"
+                    fi
+                    '''
             }
         }
 
         stage('Lint with flake8') {
             steps {
-                script {
-                    sh 'flake8 kernel_mas_langgraph/src/ kernel_mas_langgraph/flow/ --max-line-length=120 --count --statistics'
-                }
+                sh  '''
+                    . $HOME/miniconda3/bin/activate && \
+                    conda activate agentenv && \
+                    flake8 \
+                    kernel_mas_langgraph/src/ \
+                    kernel_mas_langgraph/flow/ \
+                    --max-line-length=120 \
+                    --count \
+                    --statistics
+                    '''
             }
         }
         
@@ -43,19 +75,29 @@ pipeline {
         //     }
         // }
 
-        stage('Unit Tests') {
+        stage('Run Tests') {
             steps {
                 script {
-                    // Run pytest with JUnit XML output for Jenkins
-                    sh "pytest tests/ --junit-xml=reports/junit.xml"
+                    env.TRITON_SSH_USERNAME = env.HUAWEI_CREDS_USR
+                    env.TRITON_SSH_PASSWORD = env.HUAWEI_CREDS_PSW
+                    env.CCE_SSH_USERNAME = env.ASCEND_CREDS_USR
+                    env.CCE_SSH_PASSWORD = env.ASCEND_CREDS_PSW
                 }
+                // Run pytest with Junit XML output for Jenkins
+                sh  '''
+                    . $HOME/miniconda3/bin/activate && \
+                    conda activate agentenv && \
+                    pytest \
+                    kernel_mas_langgraph/tests/ \
+                    --junit-xml=reports/junit.xml
+                    '''
             }
         }
     }
 
     post {
         always {            
-            // Publish test results [citation:9]
+            // Publish test results 
             junit allowEmptyResults: true, 
                   testResults: 'reports/*.xml'
             
@@ -63,7 +105,6 @@ pipeline {
             archiveArtifacts artifacts: 'reports/**', 
                             fingerprint: true
         }
-
         success {
             updateGitlabCommitStatus(name: 'T-LLM-SmokeTest', state: 'success')
             echo '✅ All tests passed!'

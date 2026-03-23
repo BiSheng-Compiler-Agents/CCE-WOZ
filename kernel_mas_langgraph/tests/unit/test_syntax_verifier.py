@@ -1,6 +1,11 @@
 from kernel_mas_langgraph.src.tools import BishengIRTool, CCECTool
+from kernel_mas_langgraph.src.utils import check_env
 import os
 import pytest
+
+@pytest.fixture(autouse=True, scope='module')
+def check():
+    check_env()
 
 @pytest.fixture
 def bishengir():
@@ -17,6 +22,7 @@ def bishengir():
     compiler = BishengIRTool(compiler_flags=bishengir_flags)
 
     return compiler
+
 @pytest.fixture
 def ccec():
     cce_flags = {

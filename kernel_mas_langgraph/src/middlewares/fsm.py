@@ -207,11 +207,13 @@ FSM_CONFIG_TRITON = {
             },
         },
         "valid_tools": {
-            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever', 'example_retriever',
-                                 'triton_language_search', 'file_load'],
+            FSMStateTypes.INIT: ['syntax_verifier', 'episode_retriever',
+                                 'example_retriever', 'triton_language_search',
+                                 'helion_language_search', 'file_load'],
             FSMStateTypes.COMPILED: ['tester'],
             FSMStateTypes.TESTED: ['final_answer', 'episode_retriever',
-                                   'example_retriever', 'triton_language_search', 'file_load']
+                                   'example_retriever', 'triton_language_search',
+                                   'helion_language_search', 'file_load']
         }
     },
     "optimizer_manager": {

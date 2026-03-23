@@ -71,7 +71,8 @@ class BaseAgent(ABC):
         self.debug = debug
         self.name = name
         self.cache = cache
-        self.logger = AgentLogger()
+        loglevel = int(os.getenv('VERBOSITY', 1))
+        self.logger = AgentLogger(level=loglevel)
         self.experiment = experiment
         self.kernel_path = kernel_path
         self.num_retries = kwargs.get("num_retries", 1)
@@ -82,6 +83,7 @@ class BaseAgent(ABC):
         self.hitl_cooldown_time = kwargs.get("hitl_cooldown_time", None)
         self.dsl = kwargs.get("dsl", "cce")
         self.resume = kwargs.get("resume", False)
+        self.extract_episodes = kwargs.get("extract_episodes", True)
 
         assert not (checkpointer is False and self.prompt_optimizer is not None), \
             "checkpointer cannot be False for prompt optimization!"
@@ -209,11 +211,16 @@ class BaseAgent(ABC):
                     prompt += '\n'.join([f"{d} [{i}]" for i,
                                         d in enumerate(allowed_decisions)])
                     prompt += "\nEnter your decision [0]: "
-                    decision_idx = input(prompt).strip()
-                    if decision_idx:
-                        decision_idx = int(decision_idx)
-                    else:
-                        decision_idx = 0
+                    while True:
+                        decision_idx = input(prompt).strip()
+                        if decision_idx:
+                            try:
+                                decision_idx = int(decision_idx)
+                                break
+                            except ValueError:
+                                print(f"Invalid input: '{decision_idx}' is not a valid number. Please try again.")
+                        else:
+                            decision_idx = 0
                     if 0 <= decision_idx < len(allowed_decisions):
                         break
                 decision = allowed_decisions[decision_idx]
@@ -264,16 +271,17 @@ class BaseAgent(ABC):
         self.logger.log_human_messages(
             f"Extracting episodes for agent {self.name}...")
         last_state = list(self.agent.get_state_history(config))[0].values
-        messages = last_state.get('messages', [])
-        if messages:
-            memory_manager = MemoryManager(
-                dsl=self.dsl,
-                agent=self.name.lower(),
-                model=self.model,
-                store=self.store
-            )
-            memory_manager.update(
-                'put', messages=messages, max_steps=max_steps)
+        if self.extract_episodes:
+            messages = last_state.get('messages', [])
+            if messages:
+                memory_manager = MemoryManager(
+                    dsl=self.dsl,
+                    agent=self.name.lower(),
+                    model=self.model,
+                    store=self.store
+                )
+                memory_manager.invoke(
+                    'put', messages=messages, max_steps=max_steps)
         self.logger.log_human_messages(
             f"Extracting episodes for agent {self.name} completed.")
 

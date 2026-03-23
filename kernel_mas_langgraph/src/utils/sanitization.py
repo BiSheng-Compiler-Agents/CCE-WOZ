@@ -21,20 +21,16 @@ def check_env() -> None:
     """
     logger.info("Checking environment variables...")
     env_file = Path(__file__).parent.parent.parent / 'flow/.env'
-    dirname = os.path.dirname(env_file)
-    if not load_dotenv(env_file):
-        raise Exception(
-            ("Could not find .env file! Please create a .env file with all "
-             f"environment variables in the {dirname} directory."))
+    load_dotenv(env_file)
+    env_list = ['CANN_PATH', 'CCE_SSH_USERNAME', 'CCE_SSH_HOSTIP',
+                'CCE_SSH_PASSWORD', 'TRITON_SSH_USERNAME', 'TRITON_SSH_HOSTIP',
+                'TRITON_SSH_PASSWORD', 'REMOTE_ENV_BASH']
+    env_list_str = ', '.join(env_list)
     try:
-        _ = os.environ['SSH_HOSTIP']
-        _ = os.environ['CANN_PATH']
-        _ = os.environ['SSH_USERNAME']
-        _ = os.environ['SSH_PASSWORD']
-        _ = os.environ['REMOTE_ENV_BASH']
+        for e in env_list:
+            _ = os.environ[e]
     except KeyError:
-        raise Exception(
-            'Please set REMOTE_ENV_BASH, SSH_HOSTIP, CANN_PATH, SSH_USERNAME, and SSH_PASSWORD in the .env file!')
+        raise Exception(f'Please set {env_list_str}!')
 
     # Check for ccec compiler
     ccec_path = shutil.which('ccec')
@@ -80,12 +76,13 @@ def check_env() -> None:
             'Could not find bishengir compiler. Please provide its path in PATH or BISHENGIR_PATH!')
 
     # Write/Overwrite new variables into the .env file
-    with open(env_file, 'r') as f:
-        existing_lines = f.readlines()
+    if os.path.exists(env_file):
+        with open(env_file, 'r') as f:
+            existing_lines = f.readlines()
+        logger.info("Conent of .env file:")
+        logger.info(''.join(existing_lines))
 
     logger.info("Checking environment variables successfully completed!")
-    logger.info("Conent of .env file:")
-    logger.info(''.join(existing_lines))
 
 
 def check_config(config: Dict) -> None:

@@ -86,7 +86,7 @@ int verify(std::vector<float> output, std::vector<float> expected)
     return 0;
 }
 
-std::tuple<std::vector<float>, std::vector<float>, std::vector<float> int, int> readIOFiles(bool read_inputs)
+std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, int, int> readIOFiles(bool read_inputs)
 {
     std::string folder;
     if (read_inputs) {
@@ -106,13 +106,13 @@ std::tuple<std::vector<float>, std::vector<float>, std::vector<float> int, int> 
     std::vector<float> output_ptr = readFile<std::vector<float>>(fileName);
     fileName = folder + "n_elements.data";
     int n_elements = readFile<int>(fileName);
-    fileName = folder + "BLOCK_SIZE.data";
+    fileName = folder + "block_size.data";
     int BLOCK_SIZE = readFile<int>(fileName);
 
     return std::make_tuple(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE);
 }
 
-void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_input2, vector<float> &host_output, uint64_t block_size, uint64_t num_elements)
+void run_add_kernel(const std::vector<float> &host_input1, const std::vector<float> &host_input2, std::vector<float> &host_output, uint64_t block_size, uint64_t num_elements)
 {
     rtError_t error;
     error = rtSetDevice(0);
@@ -150,7 +150,7 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
     // Load kernel binary (.o file compiled with ccec)
     void *binHandle;
     rtDevBinary_t binary;
-    vector<char> aicoreBinStr = readFile<std::vector<char>>("./vector_add_kernel.o");
+    std::vector<char> aicoreBinStr = readFile<std::vector<char>>("./vector_add_kernel.o");
     printf("aicorebinstr len = %ld\n", aicoreBinStr.size());
     char *aicoreBinData = (char *)aicoreBinStr.data();
 
@@ -163,7 +163,7 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
     printf("=====rtDevBinaryRegister done\n");
 
     uint32_t func_stub = 0;
-    string func_name = "add_kernel";
+    std::string func_name = "add_kernel";
     error = rtFunctionRegister(binHandle, &func_stub, func_name.c_str(), func_name.c_str(), 0);
     assert(error == RT_ERROR_NONE && "rtFunctionRegister failed");
     printf("=====rtFunctionRegister done\n");
@@ -184,7 +184,7 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
 
     // Launch the kernel: blockDim = rows (one task per row)
     int block_dim = (num_elements + block_size - 1) / block_size;
-    cout << "Block dim: " << block_dim << endl;
+    std::cout << "Block dim: " << block_dim << std::endl;
     auto start = std::chrono::high_resolution_clock::now();
     error = rtKernelLaunch(
         &func_stub,
@@ -200,8 +200,8 @@ void run_add_kernel(const vector<float> &host_input1, const vector<float> &host_
     assert(error == RT_ERROR_NONE && "rtStreamSynchronize 1 failed");
     // printf("=====Synchronized!\n");
     auto end = std::chrono::high_resolution_clock::now();
-    chrono::duration<double> duration = end - start;
-    cout << "Elapsed time: " << duration.count() << " seconds" << std::endl;
+    std::chrono::duration<double> duration = end - start;
+    std::cout << "Elapsed time: " << duration.count() << " seconds" << std::endl;
 
     error = aclrtMemcpy(host_output.data(), input_size, dev_output, input_size, ACL_MEMCPY_DEVICE_TO_HOST);
     assert(error == RT_ERROR_NONE && "aclrtMemcpy 3 failed");
@@ -229,12 +229,12 @@ int main()
     auto [x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE] = readIOFiles(true);
 
     // Run kernel on Ascend device
-    run_add_kernel(x_ptr, y_ptr, output_ptr, BLOCK_SIZE, num_elements);
+    run_add_kernel(x_ptr, y_ptr, output_ptr, BLOCK_SIZE, n_elements);
 
     auto [x_ptr_copy, y_ptr_copy, output_ptr_copy, n_elements_copy, BLOCK_SIZE_copy] = readIOFiles(false);
 
     // Verify results
-    if (verify(output, output_ptr_copy))
+    if (verify(output_ptr, output_ptr_copy))
     {
         fprintf(stderr, "❌ Output mismatch.\n");
 

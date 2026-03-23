@@ -67,11 +67,19 @@
                 "max_reflection_steps": 5
             }
         },
+        "store": {
+            "class": "DataBase",
+            "index_config":{
+                "embed_type": "all-MiniLM-L6-v2",
+                "fields": null
+            }
+        },
         "tool_call_limit": 10,
         "planning_interval": 10,
         "recursion_limit": 40,
         "max_tokens_to_keep": 250000,
         "time_limit": 30,
+        "hitl_cooldown_time": 5,
         "num_retries": 3,
         "epsilon": 1e-4,
         "terminate_when_failed": true,
@@ -155,6 +163,13 @@
                             }
                         },
                         {
+                            "class": "MemoryManager",
+                            "params": { 
+                                "agent": "translatormanager",
+                                "dsl": "{{ dsl | tojson }}"
+                            }
+                        },
+                        {
                             "class": "CCECombinerTool",
                             "params": {
                                 "kernel_path": "{{ kernel_path | tojson }}",
@@ -213,6 +228,14 @@
                             }
                         },
                         {
+                            "class": "HumanInTheLoopMiddleware",
+                            "params": {
+                                "interrupt_on": {
+                                    "final_answer": true
+                                }
+                            }
+                        },
+                        {
                             "class": "InputChecker",
                             "params": {
                                 "dsl": "{{ dsl | tojson }}",
@@ -248,19 +271,24 @@
                                         "params": {}
                                     },
                                     {
-                                        "class": "ExampleRetrieverTool",
+                                        "class": "MemoryManager",
                                         "params": { 
-                                            "doc_paths": [
-                                                "triton2cce/translator_cce_kernels.jsonl"
-                                            ],
-                                            "split": false,
-                                            "topk": 1
+                                            "agent": "translator",
+                                            "dsl": "{{ dsl | tojson }}"
+                                        }
+                                    },
+                                    {
+                                        "class": "StoreExampleRetrieverTool",
+                                        "params": { 
+                                            "agent": "translator",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     },
                                     {                            
-                                        "class": "InstructionRetrieverTool",
+                                        "class": "StoreInstructionRetrieverTool",
                                         "params": { 
-                                            "doc_path": "triton2cce/scalar_instructions.yaml"
+                                            "agent": "translator",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     },
                                     {                            
@@ -359,6 +387,14 @@
                                         }
                                     },
                                     {
+                                        "class": "HumanInTheLoopMiddleware",
+                                        "params": {
+                                            "interrupt_on": {
+                                                "final_answer": true
+                                            }
+                                        }
+                                    },
+                                    {
                                         "class": "InputChecker",
                                         "params": {
                                             "dsl": "{{ dsl | tojson }}",
@@ -393,18 +429,18 @@
                                                         "epsilon": "{{ epsilon }}"
                                                     }
                                                 },
-                                                {                            
-                                                    "class": "HostRetrieverTool",
+                                                {
+                                                    "class": "MemoryManager",
                                                     "params": { 
-                                                        "doc_paths": [
-                                                            "triton2cce/tester_host_codes.jsonl"
-                                                        ],
-                                                        "split": false,
-                                                        "language": "cpp",
-                                                        "retriever": "vector",
-                                                        "chunk_size": 1000,
-                                                        "chunk_overlap": 20,
-                                                        "topk": 1
+                                                        "agent": "tester",
+                                                        "dsl": "{{ dsl | tojson }}"
+                                                    }
+                                                },
+                                                {
+                                                    "class": "StoreHostRetrieverTool",
+                                                    "params": { 
+                                                        "agent": "tester",
+                                                        "dsl": "{{ dsl | tojson }}"
                                                     }
                                                 },
                                                 {                            
@@ -459,6 +495,14 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "HumanInTheLoopMiddleware",
+                                                    "params": {
+                                                        "interrupt_on": {
+                                                            "correctness_verifier": true
+                                                        }
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
                                                         "dsl": "{{ dsl | tojson }}",
@@ -482,7 +526,9 @@
                                             "experiment": "{{ experiment | tojson }}",
                                             "time_limit": "{{ time_limit }}",
                                             "num_retries":  "{{ num_retries }}",
-                                            "checkpointer": "default"
+                                            "checkpointer": "default",
+                                            "store":"{{ store }}",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     }
                                 ],
@@ -492,12 +538,15 @@
                                 "kernel_path": "{{ kernel_path | tojson }}",
                                 "experiment": "{{ experiment | tojson }}",
                                 "time_limit": 30,
+                                "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                                 "num_retries":  "{{ num_retries }}",
                                 "prompt_optimizer": "{{ prompt_optimizer }}",
                                 "terminate_when_failed": "{{ terminate_when_failed }}",
                                 "partition": true,
                                 "checkpointer": "default",
-                                "resume": "{{ resume }}"
+                                "resume": "{{ resume }}",
+                                "store":"{{ store }}",
+                                "dsl": "{{ dsl | tojson }}"
                             }
                         }
                     ],
@@ -507,10 +556,13 @@
                     "kernel_path": "{{ kernel_path | tojson }}",
                     "experiment": "{{ experiment | tojson }}",
                     "num_retries":  "{{ num_retries }}",
+                    "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                     "prompt_optimizer": "{{ prompt_optimizer }}",
                     "terminate_when_failed": "{{ terminate_when_failed }}",
                     "checkpointer": "default",
-                    "resume": "{{ resume }}"
+                    "resume": "{{ resume }}",
+                    "store":"{{ store }}",
+                    "dsl": "{{ dsl | tojson }}"
                 }
             },
             {
@@ -524,19 +576,24 @@
                     },
                     "tools": [
                         {
-                            "class": "ExampleRetrieverTool",
+                            "class": "MemoryManager",
                             "params": { 
-                                "doc_paths": [
-                                    "triton2cce/translator_cce_kernels.jsonl"
-                                ],
-                                "split": false,
-                                "topk": 1
+                                "agent": "memorytranslator",
+                                "dsl": "{{ dsl | tojson }}"
+                            }
+                        },
+                        {
+                            "class": "StoreExampleRetrieverTool",
+                            "params": { 
+                                "agent": "translator",
+                                "dsl": "{{ dsl | tojson }}"
                             }
                         },
                         {                            
-                            "class": "InstructionRetrieverTool",
+                            "class": "StoreInstructionRetrieverTool",
                             "params": { 
-                                "doc_path": "triton2cce/scalar_instructions.yaml"
+                                "agent": "translator",
+                                "dsl": "{{ dsl | tojson }}"
                             }
                         },
                         {                            
@@ -601,6 +658,14 @@
                             }
                         },
                         {
+                            "class": "HumanInTheLoopMiddleware",
+                            "params": {
+                                "interrupt_on": {
+                                    "final_answer": true
+                                }
+                            }
+                        },
+                        {
                             "class": "check_agent_output",
                             "params": {}
                         }
@@ -612,11 +677,14 @@
                     "kernel_path": "{{ kernel_path | tojson }}",
                     "experiment": "{{ experiment | tojson }}",
                     "time_limit": 30,
+                    "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                     "num_retries":  "{{ num_retries }}",
                     "terminate_when_failed": "{{ terminate_when_failed }}",
                     "prompt_optimizer": "{{ prompt_optimizer }}",
                     "checkpointer": "default",
-                    "resume": "{{ resume }}"
+                    "resume": "{{ resume }}",
+                    "store":"{{ store }}",
+                    "dsl": "{{ dsl | tojson }}"
                 }
             },
             {
@@ -629,6 +697,13 @@
                         "params": "{{ model1 }}"
                     },
                     "tools": [
+                        {
+                            "class": "MemoryManager",
+                            "params": { 
+                                "agent": "optimizermanager",
+                                "dsl": "{{ dsl | tojson }}"
+                            }
+                        },
                         {
                             "class": "PartitionTool",
                             "params": { 
@@ -698,6 +773,14 @@
                             }
                         },
                         {
+                            "class": "HumanInTheLoopMiddleware",
+                            "params": {
+                                "interrupt_on": {
+                                    "final_answer": true
+                                }
+                            }
+                        },
+                        {
                             "class": "InputChecker",
                             "params": {
                                 "dsl": "{{ dsl | tojson }}",
@@ -723,29 +806,30 @@
                                 },
                                 "tools": [
                                     {
+                                        "class": "MemoryManager",
+                                        "params": { 
+                                            "agent": "optimizer",
+                                            "dsl": "{{ dsl | tojson }}"
+                                        }
+                                    },
+                                    {
                                         "class": "CCECTool",
                                         "params": { 
                                             "compiler_flags": "{{ cce_flags }}"
                                         }
                                     },
-                                    {                            
-                                        "class": "ExampleRetrieverTool",
+                                    {
+                                        "class": "StoreExampleRetrieverTool",
                                         "params": { 
-                                            "doc_paths": [
-                                                "triton2cce/optimizer_cce_kernels.jsonl"
-                                            ],
-                                            "split": false,
-                                            "language": "cpp",
-                                            "retriever": "vector",
-                                            "chunk_size": 1000,
-                                            "chunk_overlap": 20,
-                                            "topk": 1
+                                            "agent": "optimizer",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     },
                                     {                            
-                                        "class": "InstructionRetrieverTool",
+                                        "class": "StoreInstructionRetrieverTool",
                                         "params": { 
-                                            "doc_path": "triton2cce/vector_instructions.yaml"
+                                            "agent": "optimizer",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     },
                                     {                            
@@ -852,6 +936,13 @@
                                             },
                                             "tools": [
                                                 {
+                                                    "class": "MemoryManager",
+                                                    "params": { 
+                                                        "agent": "tester",
+                                                        "dsl": "{{ dsl | tojson }}"
+                                                    }
+                                                },
+                                                {
                                                     "class": "CCECorrectnessTool",
                                                     "params": {
                                                         "cce_flags": "{{ cce_flags }}",
@@ -862,17 +953,10 @@
                                                     }
                                                 },
                                                 {                            
-                                                    "class": "HostRetrieverTool",
+                                                    "class": "StoreHostRetrieverTool",
                                                     "params": { 
-                                                        "doc_paths": [
-                                                            "triton2cce/tester_host_codes.jsonl"
-                                                        ],
-                                                        "split": false,
-                                                        "language": "cpp",
-                                                        "retriever": "vector",
-                                                        "chunk_size": 1000,
-                                                        "chunk_overlap": 20,
-                                                        "topk": 1
+                                                        "agent": "tester",
+                                                        "dsl": "{{ dsl | tojson }}"
                                                     }
                                                 },
                                                 {                            
@@ -927,6 +1011,14 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "HumanInTheLoopMiddleware",
+                                                    "params": {
+                                                        "interrupt_on": {
+                                                            "correctness_verifier": true
+                                                        }
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
                                                         "dsl": "{{ dsl | tojson }}",
@@ -950,7 +1042,9 @@
                                             "experiment": "{{ experiment | tojson }}",
                                             "time_limit": "{{ time_limit }}",
                                             "num_retries":  "{{ num_retries }}",
-                                            "checkpointer": "default"
+                                            "checkpointer": "default",
+                                            "store":"{{ store }}",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     },
                                     {
@@ -963,24 +1057,25 @@
                                                 "params": "{{ model1 }}"
                                             },
                                             "tools": [
-                                                {                            
-                                                    "class": "ExampleRetrieverTool",
+                                                {
+                                                    "class": "MemoryManager",
                                                     "params": { 
-                                                        "doc_paths": [
-                                                            "triton2cce/optimizer_cce_kernels.jsonl"
-                                                        ],
-                                                        "split": false,
-                                                        "language": "cpp",
-                                                        "retriever": "vector",
-                                                        "chunk_size": 1000,
-                                                        "chunk_overlap": 20,
-                                                        "topk": 1
+                                                        "agent": "debugger",
+                                                        "dsl": "{{ dsl | tojson }}"
                                                     }
                                                 },
                                                 {                            
-                                                    "class": "InstructionRetrieverTool",
+                                                    "class": "StoreExampleRetrieverTool",
                                                     "params": { 
-                                                        "doc_path": "triton2cce/vector_instructions.yaml"
+                                                        "agent": "optimizer",
+                                                        "dsl": "{{ dsl | tojson }}"
+                                                    }
+                                                },
+                                                {                            
+                                                    "class": "StoreInstructionRetrieverTool",
+                                                    "params": { 
+                                                        "agent": "optimizer",
+                                                        "dsl": "{{ dsl | tojson }}"
                                                     }
                                                 },
                                                 {                            
@@ -1053,6 +1148,14 @@
                                                     }
                                                 },
                                                 {
+                                                    "class": "HumanInTheLoopMiddleware",
+                                                    "params": {
+                                                        "interrupt_on": {
+                                                            "final_answer": true
+                                                        }
+                                                    }
+                                                },
+                                                {
                                                     "class": "InputChecker",
                                                     "params": {
                                                         "dsl": "{{ dsl | tojson }}",
@@ -1078,6 +1181,13 @@
                                                         },
                                                         "tools": [
                                                             {
+                                                                "class": "MemoryManager",
+                                                                "params": { 
+                                                                    "agent": "tester",
+                                                                    "dsl": "{{ dsl | tojson }}"
+                                                                }
+                                                            },
+                                                            {
                                                                 "class": "CCECorrectnessTool",
                                                                 "params": {
                                                                     "cce_flags": "{{ cce_flags }}",
@@ -1088,19 +1198,12 @@
                                                                 }
                                                             },
                                                             {                            
-                                                                "class": "HostRetrieverTool",
+                                                                "class": "StoreHostRetrieverTool",
                                                                 "params": { 
-                                                                    "doc_paths": [
-                                                                        "triton2cce/tester_host_codes.jsonl"
-                                                                    ],
-                                                                    "split": false,
-                                                                    "language": "cpp",
-                                                                    "retriever": "vector",
-                                                                    "chunk_size": 1000,
-                                                                    "chunk_overlap": 20,
-                                                                    "topk": 1
+                                                                    "agent": "tester",
+                                                                    "dsl": "{{ dsl | tojson }}"
                                                                 }
-                                                            }  
+                                                            }
                                                         ],
                                                         "middlewares": [
                                                             {
@@ -1169,7 +1272,9 @@
                                                         "experiment": "{{ experiment | tojson }}",
                                                         "time_limit": "{{ time_limit }}",
                                                         "num_retries":"{{ num_retries }}",
-                                                        "checkpointer": "default"
+                                                        "checkpointer": "default",
+                                                        "store":"{{ store }}",
+                                                        "dsl": "{{ dsl | tojson }}"
                                                     }
                                                 }
                                             ],
@@ -1179,8 +1284,11 @@
                                             "kernel_path": "{{ kernel_path | tojson }}",
                                             "experiment": "{{ experiment | tojson }}",
                                             "time_limit": "{{ time_limit }}",
+                                            "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                                             "num_retries": 1,
-                                            "checkpointer": "default"
+                                            "checkpointer": "default",
+                                            "store":"{{ store }}",
+                                            "dsl": "{{ dsl | tojson }}"
                                         }
                                     }
                                 ],
@@ -1195,7 +1303,9 @@
                                 "prompt_optimizer": "{{ prompt_optimizer }}",
                                 "partition": true,
                                 "checkpointer": "default",
-                                "resume": "{{ resume }}"
+                                "resume": "{{ resume }}",
+                                "store":"{{ store }}",
+                                "dsl": "{{ dsl | tojson }}"
                             }
                         }
                     ],
@@ -1205,20 +1315,20 @@
                     "kernel_path": "{{ kernel_path | tojson }}",
                     "experiment": "{{ experiment | tojson }}",
                     "num_retries":"{{ num_retries }}",
+                    "hitl_cooldown_time": "{{ hitl_cooldown_time }}",
                     "terminate_when_failed": "{{ terminate_when_failed }}",
                     "prompt_optimizer": "{{ prompt_optimizer }}",
                     "checkpointer": "default",
-                    "resume": "{{ resume }}"
+                    "resume": "{{ resume }}",
+                    "store":"{{ store }}",
+                    "dsl": "{{ dsl | tojson }}"
                 }
             }
         ],
         "prompt": "triton2cce/optimize_fsm/manager",
         "state_schema": "ManagerFSM",
         "checkpointer": "default",
-        "store": {
-            "dim": 1536,
-            "embed_type": "all-MiniLM-L6-v2",
-            "fields": null
-        }
-  }
+        "store": "{{ store }}",
+        "dsl": "{{ dsl | tojson }}"
+    }
 }

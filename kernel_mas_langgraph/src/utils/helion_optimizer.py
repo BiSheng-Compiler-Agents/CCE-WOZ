@@ -15,7 +15,10 @@ from kernel_mas_langgraph.src.utils import (
     check_env,
     CudaHostConstructorTool,
     extract_import_globals,
+    get_logger
 )
+
+logger = get_logger(__name__, enable_console=True)
 
 
 class Helion:
@@ -32,8 +35,15 @@ class Helion:
             code)
         start, end = decorator_call_argument_list_node.byte_range
         code_bytes = bytes(code, "utf-8")
+        helion_config_kwargs = self.helion_kernel_flags.pop('config', {})
+        helion_config = None
+        if helion_config_kwargs:
+            helion_config_kwargs_str = ", ".join(f"{k}={v!r}" for k,
+                                                 v in helion_config_kwargs.items())
+            helion_config = f'helion.Config({helion_config_kwargs_str})'
         helion_flags_str = '(' + ", ".join(f"{k}={v!r}" for k,
-                                           v in self.helion_kernel_flags.items()) + ')'
+                                           v in self.helion_kernel_flags.items()) + \
+                           f', config={helion_config}' + ')'
         helion_flags_bytes = bytes(helion_flags_str, "utf-8")
         code_bytes = code_bytes[:start] + helion_flags_bytes + code_bytes[end:]
         kernel_dir = os.path.dirname(self.kernel_path)
@@ -43,34 +53,34 @@ class Helion:
         with open(os.path.join(temp_path, f'{kernel_name}.py'), 'w') as f:
             f.write(code_bytes.decode())
 
-        shutil.copytree(os.path.join(DATASET_PATH, kernel_dir),
-                        temp_path, dirs_exist_ok=True)
         host_file = find_host_code(temp_path, dsl='triton')
-        transfer_to_remote(temp_path, self.experiment)
+        transfer_to_remote(temp_path, self.experiment, os.environ['TRITON_SSH_HOSTIP'],
+                           os.environ['TRITON_SSH_USERNAME'], os.environ['TRITON_SSH_PASSWORD'])
 
         ssh = paramiko.SSHClient()
         ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         ssh.connect(
-            os.environ['SSH_HOSTIP'],
-            username=os.environ['SSH_USERNAME'],
-            password=os.environ['SSH_PASSWORD'])
+            os.environ['TRITON_SSH_HOSTIP'],
+            username=os.environ['TRITON_SSH_USERNAME'],
+            password=os.environ['TRITON_SSH_PASSWORD'])
 
         bash_path = os.environ['REMOTE_ENV_BASH']
-        command = f'source {bash_path} && cd Kernel_MAS/{self.experiment} && python {host_file} 2>&1 \
-                    | grep "Code of selected kernel:" | awk -F": " \'{{print $2}}\' | xargs cat'
+        command = f'''source {bash_path} && cd Kernel_MAS/{self.experiment} && python {host_file} 2>&1 \
+                      | grep ".*:\s*.*\\.py$" | awk -F": " '{{print $2}}' | xargs cat''' # noqa W605
         try:
-            stdin, stdout, stderr = ssh.exec_command(command, timeout=240)
-            error = stderr.read().decode().strip()
-            # make sure host code logs useful information cause it will be used
-            # by the agents!
-        # raise error if kernel launch took too long
+            stdin, stdout, stderr = ssh.exec_command(command, timeout=600)
+            _ = stderr.read().decode().strip()
+            helion_logs = stdout.read().decode().strip()
         except TimeoutError:
-            raise Exception('Running Helion kernel took longer than 240s!')
+            raise Exception('Running Helion kernel took longer than 600s!')
         finally:
             ssh.close()
             shutil.rmtree(temp_path)
 
-        return error, host_file
+        logger.info(helion_logs)
+        print(helion_logs)
+
+        return helion_logs, host_file
 
     def _parse_helion_host(self, log: str) -> Node:
         # Parse Helion host code
@@ -231,7 +241,7 @@ class Helion:
 
 if __name__ == "__main__":
     code = '''
-import helion 
+import helion
 import helion.language as hl
 import torch
 
@@ -276,10 +286,9 @@ def run_kernel(output_ptr, input_ptr, input_row_stride, output_row_stride, n_row
         "force_autotune": True,
         "autotune_effort": 'full',
         "static_shapes": False,
-        "autotune_log_level": 0
     }
     helion_tool = Helion(
-        'fused_softmax_kernel_copy_ggawwq0e/fused_softmax_kernel.py',
+        'fused_softmax_copy/fused_softmax_kernel.py',
         'test',
         flags)
     optimized_triton_kernel = helion_tool.optimize(code)

@@ -40,8 +40,16 @@ def parse_triton_kernel(code: str):
     triton_kernel_args_list = []
     previous_const_expre = False
     for child in args_node.children:
-        is_constexpr = child.type == "typed_parameter"
-        is_nonconst_expr = child.type == "identifier"
+        is_constexpr = False
+        is_nonconst_expr = False
+        if child.type == "identifier":
+            is_nonconst_expr = True
+        if child.type == "typed_parameter":
+            var_type = list(filter(lambda x: x.type == 'type', child.children))[0]
+            if var_type.text.decode() == 'tl.constexpr':
+                is_constexpr = True
+            else:
+                is_nonconst_expr = True
         if previous_const_expre and is_nonconst_expr:
             raise KernelParseError(
                 "All tl.constexpr variables must be after non tl.constepxr variables!")
@@ -159,8 +167,16 @@ def parse_helion_kernel(code: str):
     helion_kernel_args_list = []
     previous_const_expre = False
     for child in args_node.children:
-        is_constexpr = child.type == "typed_parameter"
-        is_nonconst_expr = child.type == "identifier"
+        is_constexpr = False
+        is_nonconst_expr = False
+        if child.type == "identifier":
+            is_nonconst_expr = True
+        if child.type == "typed_parameter":
+            var_type = list(filter(lambda x: x.type == 'type', child.children))[0]
+            if var_type.text.decode() == 'hl.constexpr':
+                is_constexpr = True
+            else:
+                is_nonconst_expr = True
         if previous_const_expre and is_nonconst_expr:
             raise KernelParseError(
                 "All hl.constexpr variables must be after non hl.constepxr variables!")
@@ -1377,8 +1393,10 @@ class CudaHostConstructorTool:
 
 if __name__ == "__main__":
 
-    minimal_host_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/flash_attention/flash_attention.cpp'
-    kernel_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/flash_attention/flash_attention_kernel.py'
+    minimal_host_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/\
+        flash_attention/flash_attention.cpp'
+    kernel_path = '/home/s00929845/Codes/t-llm-compiler/kernel_mas_langgraph/datasets/\
+        flash_attention/flash_attention_kernel.py'
 
     minimal_host_code = '''
 #include <random>
@@ -1410,7 +1428,8 @@ std::tuple<std::vector<float>, std::vector<float>, std::vector<float>, uint32_t,
 
     return std::make_tuple(acc_o, m_i, lse_i, BLOCK_M, BLOCK_HEADDIM);
 }
-void cpu_reference(std::vector<float>& acc_o, std::vector<float>& m_i, std::vector<float>& lse_i, uint32_t BLOCK_M, uint32_t BLOCK_HEADDIM)
+void cpu_reference(std::vector<float>& acc_o, std::vector<float>& m_i, std::vector<float>& lse_i, uint32_t BLOCK_M, \
+uint32_t BLOCK_HEADDIM)
 {
     for(int i = 0; i < BLOCK_M; i++) {
         for(int j = 0; j < BLOCK_HEADDIM; j++) {
@@ -1420,7 +1439,8 @@ void cpu_reference(std::vector<float>& acc_o, std::vector<float>& m_i, std::vect
 }
 '''
     kernel_code = '''
-extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc_o, __gm__ DT* m_i, __gm__ DT* lse_i, uint64_t BLOCK_M, uint64_t BLOCK_HEADDIM) {
+extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc_o, __gm__ DT* m_i, __gm__ DT* lse_i, \
+    uint64_t BLOCK_M, uint64_t BLOCK_HEADDIM) {
     set_atomic_none();
 
     // Allocate unified buffer memory pointers
@@ -1506,7 +1526,6 @@ extern "C" __global__ [aicore] void partition_optimizer_manager_9(__gm__ DT* acc
     wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
 }
 '''
-
     constructor = AscendHostConstructorTool(
         kernel_path=kernel_path, agent_use=True)
     cosntructed_host_code = constructor.construct(

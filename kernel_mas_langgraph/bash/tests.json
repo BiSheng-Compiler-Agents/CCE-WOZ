@@ -1,14 +1,14 @@
 {
-    "config": "triton2triton/optimize_fsm_hitl",
+    "config": "triton2cce/optimize_fsm_fake",
     "kernels": [
-        "Triton_kernels/fused_softmax/fused_softmax_kernel.py"
+        "Triton_kernels/vector_add/vector_add_kernel.py"
     ],
-    "repeat": 4,
+    "repeat": 1,
     "metric": "pass",
     "experiment": "test",
     "prohibited_kernels": [],
     "resume": false,
-    "dsl": "triton",
+    "dsl": "cce",
     "ccec_path": "/home/s00929845/llvm-project/build/bin",
     "bishengir_path": "/home/s00929845/AscendNPU-IR/build/bin"
 

@@ -16,7 +16,7 @@
             "temperature": 0.7,
             "max_tokens": 10000,
             "top_p": 0.8,
-            "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+            "model": "Qwen3.5-122B-A10B",
             "extra_body": {
                 "top_k": 20,
                 "repetition_penalty": 1.05
@@ -40,18 +40,17 @@
             "print_output_code": true,
             "force_autotune": true,
             "autotune_effort": "full",
-            "autotune_progress_bar": false,
-            "static_shapes": false,
-            "autotune_log_level": 0 
+            "static_shapes": false
         },
         "tool_call_limit": 10,
         "planning_interval": 10,
         "recursion_limit": 40,
         "max_tokens_to_keep": 250000,
         "time_limit": 30,
-        "hitl_cooldown_time": 5,
+        "hitl_cooldown_time": 1,
         "num_retries": 3,
         "epsilon": 1e-4,
+        "extract_episodes": true,
         "terminate_when_failed": true
     },
     "name": "Manager",
@@ -120,12 +119,23 @@
                         "params": "{{ model1 }}"
                     },
                     "tools": [
+                        {
+                            "class": "MemoryManager",
+                            "params": { 
+                                "agent": "translator",
+                                "dsl": "{{ dsl | tojson }}"
+                            }
+                        },
                         {                            
                             "class": "StoreExampleRetrieverTool",
                             "params": { 
                                 "agent": "translator",
                                 "dsl": "{{ dsl | tojson }}"
                             }
+                        },
+                        {
+                            "class": "HelionLanguageTool",
+                            "params": {}
                         },
                         {
                             "class": "TritonLanguageTool",
@@ -148,12 +158,18 @@
                         {
                             "class": "Supervisor",
                             "params": {
-                                "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
-                                "openai_api_key": "EMPTY",
-                                "temperature": 0.6,
-                                "max_tokens": 3000,
-                                "top_p": 0.95,
-                                "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+                                "model_config": {
+                                    "name": "TranslatorSupervisor Model",
+                                    "class": "ChatOpenAI",
+                                    "params": {
+                                        "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
+                                        "openai_api_key": "EMPTY",
+                                        "temperature": 0.6,
+                                        "max_tokens": 3000,
+                                        "top_p": 0.95,
+                                        "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/"
+                                    }
+                                },
                                 "prompt_file": "triton2triton/optimize_fsm/supervisor_translator"
                             }
                         },
@@ -216,7 +232,8 @@
                     "helion_flags": "{{ helion_flags }}",
                     "epsilon": "{{ epsilon }}",
                     "resume": "{{ resume }}",
-                    "store": "{{ store }}"
+                    "store": "{{ store }}",
+                    "extract_episodes": "{{ extract_episodes }}"
                 }
             },
             {
@@ -230,9 +247,10 @@
                     },
                     "tools": [
                         {
-                            "class": "BishengIRTool",
+                            "class": "MemoryManager",
                             "params": { 
-                                "compiler_flags": "{{ bishengir_flags }}"
+                                "agent": "optimizer",
+                                "dsl": "{{ dsl | tojson }}"
                             }
                         },
                         {
@@ -256,12 +274,18 @@
                         {
                             "class": "Supervisor",
                             "params": {
-                                "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
-                                "openai_api_key": "EMPTY",
-                                "temperature": 0.6,
-                                "max_tokens": 3000,
-                                "top_p": 0.95,
-                                "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/",
+                                "model_config": {
+                                    "name": "OptimizerSupervisor Model",
+                                    "class": "ChatOpenAI",
+                                    "params": {
+                                        "openai_api_base": "http://ptlaby32.rnd.huawei.com:3261/v1",
+                                        "openai_api_key": "EMPTY",
+                                        "temperature": 0.6,
+                                        "max_tokens": 3000,
+                                        "top_p": 0.95,
+                                        "model": "/home/s00929845/base_llm_models/Qwen3-Coder-30B-A3B-Instruct/"
+                                    }
+                                },
                                 "prompt_file": "triton2triton/optimize_fsm/supervisor_optimizer"
                             }
                         },
@@ -322,7 +346,8 @@
                     "checkpointer": "default",
                     "dsl": "{{ dsl | tojson }}",
                     "resume": "{{ resume }}",
-                    "store": "{{ store }}"
+                    "store": "{{ store }}",
+                    "extract_episodes": "{{ extract_episodes }}"
                 }
             }
         ],

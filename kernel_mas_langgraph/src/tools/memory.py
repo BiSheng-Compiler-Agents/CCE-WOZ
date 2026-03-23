@@ -105,7 +105,7 @@ class MemoryManager(BaseTool):
     def _delete(self, key: str) -> None:
         self.memory_manager.delete(config=self.config, key=key)
 
-    def update(self,
+    def invoke(self,
                op: str,
                *,
                key: str = None,
@@ -183,7 +183,7 @@ class MemoryManager(BaseTool):
             """
             if not self._store:
                 self._store = runtime.store
-            return self.update('get', query=query)
+            return self.invoke('get', query=query)
 
         return wrapped_tool_call
 
@@ -199,7 +199,7 @@ if __name__ == "__main__":
     }
     store = AgentFactory.register_store(store_config=store_config)
     retriever = MemoryManager(
-        dsl='cce', agent='debugger', model=None, store=store)
-    info = retriever.update(
-        'get', query="CCE kernel for computing sum of exponentials per row ")
+        dsl='cce', agent='translator', model=None, store=store)
+    info = retriever.invoke(
+        'get', query="How to translate add kernel from Triton to cce")
     print(info)

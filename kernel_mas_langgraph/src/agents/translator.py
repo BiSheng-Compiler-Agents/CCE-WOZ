@@ -87,8 +87,8 @@ class Translator(BaseAgent):
                                runtime: ToolRuntime,
                                tool_call_id: Annotated[str,
                                                        InjectedToolCallId]):
-            """This agent is specialized in translating triton kernels to cce kernels.
-            Accepts Triton codes as input and translates them to CCE without any optimizations.
+            """This agent is specialized in translating triton kernels to cce/helion kernels.
+            Accepts Triton codes as input and translates them to CCE/Helion without any optimizations.
 
             """
             thread_id = str(uuid.uuid4())
@@ -120,6 +120,9 @@ class Translator(BaseAgent):
                 if self.partition else \
                 f'{kernel_name}_translator.{file_extension}'
             cce_file = os.path.join(output_dir, file_name)
+            file_name = f'{kernel_name}_partition_{partition_number}_helion.{file_extension}' \
+                if self.partition else f'{kernel_name}_helion.{file_extension}'
+            helion_file = os.path.join(output_dir, file_name)
             if self.resume and os.path.isfile(cce_file):
                 with open(cce_file, 'r') as f:
                     final_answer = f.read()
@@ -193,17 +196,19 @@ class Translator(BaseAgent):
             is_final_answer = result.get("is_final_answer", False)
             self.logger.log_final_answer(final_answer, self.agent.name)
 
-            # Overwrite translator's final answer with Helion's best answer
-            if not self.partition and self.dsl == 'triton':
-                self.logger.log_human_messages("Running Helion optimizer...")
-                final_answer = self.helion_optimizer.optimize(final_answer)
-                self.logger.log_human_messages(
-                    "Running Helion optimizer successfully completed!")
-                self.logger.log_final_answer(final_answer, "Helion")
-
             if is_final_answer:
                 with open(cce_file, 'w') as f:
                     f.write(final_answer)
+
+                # Overwrite translator's final answer with Helion's best answer
+                if not self.partition and self.dsl == 'triton':
+                    self.logger.log_human_messages("Running Helion optimizer...")
+                    final_answer = self.helion_optimizer.optimize(final_answer)
+                    self.logger.log_human_messages(
+                        "Running Helion optimizer successfully completed!")
+                    self.logger.log_final_answer(final_answer, "Helion")
+                    with open(helion_file, 'w') as f:
+                        f.write(final_answer)
                 partition_number += 1
 
             return Command(

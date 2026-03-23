@@ -1,6 +1,7 @@
-from .setup import AgentFactory
+from .setup import AgentFactory, ModelFactory
 
 
 __all__ = [
+    'ModelFactory',
     'AgentFactory'
 ]

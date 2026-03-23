@@ -1,5 +1,5 @@
 from langmem.prompts.gradient import DEFAULT_GRADIENT_PROMPT, DEFAULT_GRADIENT_METAPROMPT
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, GenericFakeChatModel
 from langmem import create_prompt_optimizer
 from langmem.prompts.metaprompt import DEFAULT_METAPROMPT
 from langgraph.store.postgres import PostgresStore
@@ -8,6 +8,7 @@ from langgraph.store.postgres.base import PostgresIndexConfig, ANNIndexConfig
 from langgraph.store.base import IndexConfig
 from langgraph.store.memory import InMemoryStore
 from langgraph.checkpoint.memory import InMemorySaver
+from langchain.messages import AIMessage
 import inspect
 import importlib
 import yaml
@@ -15,6 +16,7 @@ import os
 from kernel_mas_langgraph import PROMPT_PATH, DB_URI
 from functools import partial
 from kernel_mas_langgraph.src.tools import BaseTool
+from kernel_mas_langgraph.src.models import CustomGenericFakeChatModel
 from kernel_mas_langgraph.src.utils import get_logger
 from typing import Any, Dict
 
@@ -106,6 +108,12 @@ class ModelFactory:
                 f"Cannot find model with name {model_class}.\nAvailable models are:\n{available_models_str}\n")
         model_cls = self._models[model_class]
         if inspect.isclass(model_cls):
+            if model_cls in [GenericFakeChatModel, CustomGenericFakeChatModel]:
+                messages = params.pop("messages", [])
+                new_messages = [AIMessage(content=m['content'],
+                                          tool_calls=m['tool_calls'],
+                                          usage_metadata=m['usage_metadata']) for m in messages]
+                return model_cls(messages=iter(new_messages), **params)
             return model_cls(**params)
         elif inspect.isfunction(model_cls):
             return partial(model_cls, **params)

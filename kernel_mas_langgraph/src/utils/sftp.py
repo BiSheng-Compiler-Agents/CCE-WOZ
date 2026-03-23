@@ -22,12 +22,13 @@ def sftp_file_transfer(sftp: SFTPClient, local_dir: str,
             sftp.put(local_path, remote_path)
 
 
-def transfer_to_remote(output_dir: str, experiment: str):
+def transfer_to_remote(output_dir: str, experiment: str, ssh_hostip: str,
+                       ssh_username: str, ssh_password: str):
     logger.info("Connecting to the Davinci board...")
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    ssh.connect(os.environ['SSH_HOSTIP'], username=os.environ['SSH_USERNAME'],
-                password=os.environ['SSH_PASSWORD'])
+    ssh.connect(ssh_hostip, username=ssh_username,
+                password=ssh_password)
     logger.info("Connecting to the Davinci board successfully completed.")
 
     # Set up sftp client for transfering files to Davinci board

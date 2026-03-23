@@ -12,8 +12,8 @@ from .sanitization import check_env, check_config, read_kernel
 from .sftp import sftp_file_transfer, transfer_to_remote
 from .search import find_host_code
 from .pdf import parse_pdf
-from .helion import Helion
-
+from .helion_optimizer import Helion
+from .phoenix import write_agent_messages, read_agent_messages, AIMessageEncoder
 
 __all__ = [
     "Helion",
@@ -36,5 +36,8 @@ __all__ = [
     "LogLevel",
     "KernelParseError",
     "KernelNotFoundError",
-    "TaskFailedError"
+    "TaskFailedError",
+    "write_agent_messages",
+    "read_agent_messages",
+    "AIMessageEncoder"
 ]

@@ -16,15 +16,17 @@ from langchain_core.runnables import RunnableConfig
 from kernel_mas_langgraph.src.register import AgentFactory
 from kernel_mas_langgraph.src.utils import set_logger, check_env, check_config, get_logger, read_kernel, AgentLogger
 import os
+import contextlib
 
 
 logger = get_logger(__name__, enable_console=True)
 
 
-def main(args):
+def main(kernel_path: str, experiment: str, config: str,
+         resume: bool, dsl: str, prohibited_kernels: list[str]):
     # Configure root logger
-    kernel_dir = os.path.dirname(args.kernel_path)
-    set_logger(dirname=os.path.join(args.experiment, kernel_dir),
+    kernel_dir = os.path.dirname(kernel_path)
+    set_logger(dirname=os.path.join(experiment, kernel_dir),
                name='log', level=logging.INFO)
     agent_logger = AgentLogger()
 
@@ -32,8 +34,8 @@ def main(args):
     check_env()
 
     # Read config file
-    _, ext = os.path.splitext(args.config)
-    config_file = f'{args.config}.json' if ext == '' else args.config
+    _, ext = os.path.splitext(config)
+    config_file = f'{config}.json' if ext == '' else config
     with open(os.path.join(CONFIG_PATH, config_file), 'r') as f:
         config = json.load(f)
     globals = config.pop("globals", None)
@@ -43,9 +45,12 @@ def main(args):
             k: json.dumps(v) if not isinstance(v, str) else v
             for k, v in globals.items()
         }
-    safe_args = {k: json.dumps(v) if not isinstance(v, str) else v
-                 for k, v in vars(args).items()
-                 }
+    safe_args = {
+                    "resume": resume if isinstance(resume, str) else json.dumps(resume),
+                    "kernel_path": kernel_path if isinstance(kernel_path, str) else json.dumps(kernel_path),
+                    "experiment": experiment if isinstance(experiment, str) else json.dumps(experiment),
+                    "dsl": dsl if isinstance(dsl, str) else json.dumps(dsl),
+                }
     safe_globals.update(safe_args)
     config = json.dumps(config).replace('"{{', "{{").replace('}}"', "}}")
     tpl = Template(config)
@@ -56,21 +61,24 @@ def main(args):
     check_config(config)
 
     # Setup opentelemetry
-    _ = register(
-        project_name="kernel_mas",
-        auto_instrument=True
-    )
-    tracer = trace.get_tracer(__name__)
+    no_tracing = bool(os.getenv("NO_TRACING", False))
+    tracer = None
+    if not no_tracing:
+        _ = register(
+            project_name="kernel_mas",
+            auto_instrument=True
+        )
+        tracer = trace.get_tracer(__name__)
 
     # Update RAG database:
     store_config = globals.get('store', {})
     store_class = store_config.get('class', None)
     if store_class == 'DataBase':
         db_updater = StoreDataBase(
-            store_config=store_config, dsl=args.dsl, prohibited_kernels=args.prohibited_kernels)
+            store_config=store_config, dsl=dsl, prohibited_kernels=prohibited_kernels)
         db_updater.update()
     file_updater = FilesDataBase(
-        dsl=args.dsl, prohibited_kernels=args.prohibited_kernels)
+        dsl=dsl, prohibited_kernels=prohibited_kernels)
     file_updater.update()
 
     # Create MAS
@@ -80,7 +88,7 @@ def main(args):
     agent_cls, agent, user_prompt = factory.create_agent(config)
 
     # read kernel
-    kernel_code, file_extension = read_kernel(args.kernel_path)
+    kernel_code, file_extension = read_kernel(kernel_path)
 
     # Run the MAS
     user_prompt = user_prompt.replace('{ORIGINAL}', kernel_code)
@@ -92,8 +100,9 @@ def main(args):
     # If the subagents don't call any tools the run is terminated.
     # Any channel in agent states need to get a value in runtime or they won't exist.
     # Only channels in input_schema of agents will be updated in runtime and nothing else. Even if we provide them!
-    kernel_name = Path(os.path.dirname(args.kernel_path)).parts[-1]
-    with tracer.start_as_current_span(kernel_name):
+    kernel_name = Path(os.path.dirname(kernel_path)).parts[-1]
+    with (tracer.start_as_current_span(kernel_name) if tracer is not None
+            else contextlib.nullcontext()):
         try:
             context = {
                 "agent": agent.name.lower(),
@@ -110,23 +119,30 @@ def main(args):
     logger.info('Running agent successfully completed.')
 
 
-def main_wrapper(args):
-    kernel_dir = os.path.dirname(args.kernel_path)
+def main_wrapper(kernel_path: str, experiment: str, config: str,
+                 resume: bool, dsl: str, prohibited_kernels):
+    kernel_dir = os.path.dirname(kernel_path)
     kernel_dir_full = os.path.join(DATASET_PATH, kernel_dir)
-    experiment_dir = os.path.join(OUTPUT_PATH, args.experiment, kernel_dir)
-    basename = os.path.basename(args.kernel_path)
+    experiment_dir = os.path.join(OUTPUT_PATH, experiment, kernel_dir)
+    basename = os.path.basename(kernel_path)
     kernel_name = basename.split('.')[0]
     with tempfile.TemporaryDirectory(prefix=f"{kernel_name}_copy_", dir=DATASET_PATH) as temp_path:
         shutil.copytree(kernel_dir_full, temp_path, dirs_exist_ok=True)
         relative_temp_path = str(Path(temp_path).relative_to(DATASET_PATH))
-        args.kernel_path = os.path.join(relative_temp_path, basename)
-        main(args)
-        temp_experiment_dir = os.path.join(
-            OUTPUT_PATH, args.experiment, relative_temp_path)
-        if os.path.exists(temp_experiment_dir):
-            shutil.copytree(temp_experiment_dir,
-                            experiment_dir, dirs_exist_ok=True)
-            shutil.rmtree(temp_experiment_dir)
+        temp_experiment_dir = os.path.join(OUTPUT_PATH, experiment, relative_temp_path)
+        if resume and os.path.exists(experiment_dir):
+            shutil.copytree(experiment_dir,
+                            temp_experiment_dir, dirs_exist_ok=True)
+        kernel_path = os.path.join(relative_temp_path, basename)
+        try:
+            main(kernel_path, experiment, config, resume, dsl, prohibited_kernels)
+        except Exception as e:
+            logger.error(str(e))
+        finally:  # Covers keyboard interrupts and all other exceptions
+            if os.path.exists(temp_experiment_dir):
+                shutil.copytree(temp_experiment_dir,
+                                experiment_dir, dirs_exist_ok=True)
+                shutil.rmtree(temp_experiment_dir)
 
 
 if __name__ == "__main__":
@@ -146,4 +162,6 @@ if __name__ == "__main__":
                         help="List of prohibited kernels to not include in RAG databases.")
     args = parser.parse_args()
 
-    main_wrapper(args)
+    main_wrapper(args.kernel_path, args.experiment,
+                 args.config, args.resume,
+                 args.dsl, args.prohibited_kernels)
