@@ -205,6 +205,7 @@ class TritonFinalAnswerTool(BaseTool):
                  experiment: str,
                  bishengir_flags: dict = None,
                  partition: bool = False,
+                 check_compilation: bool = False,
                  check_correctness: bool = True,
                  **kwargs):
 
@@ -212,6 +213,7 @@ class TritonFinalAnswerTool(BaseTool):
         self.experiment = experiment
         self.partition = partition
         self.bishengir_flags = bishengir_flags
+        self.check_compilation = check_compilation
         self.check_correctness = check_correctness
         self._register_verifiers()
 
@@ -257,16 +259,17 @@ class TritonFinalAnswerTool(BaseTool):
         with open(triton_file_output, 'w') as f:
             f.write(final_answer)
 
-        # # Check if cce kernel code can be compiled
-        # state, message = self._is_compilable(final_answer)
-        # if not state:
-        #     # clean up temp directory
-        #     shutil.rmtree(temp_path)
+        # Check if cce kernel code can be compiled
+        if self.check_compilation:
+            state, message = self._is_compilable(final_answer)
+            if not state:
+                # clean up temp directory
+                shutil.rmtree(temp_path)
 
-        #     return False, message
-        # logger.info("Code is compiled!")
+                return False, message
+            logger.info("Code is compiled!")
 
-            # Check if kernel code output is correct
+        # Check if kernel code output is correct
         if self.check_correctness:
             state, message = self._is_correct(temp_path)
             if not state:
